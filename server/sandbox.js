@@ -1,0 +1,114 @@
+import { randomUUID } from 'node:crypto'
+import { check, byId, audit, localDate } from './core.js'
+import { settle } from './billing.js'
+
+// Only the test merchant and sandbox hosts are accepted. No customer PII is transmitted.
+async function request(key, url, body) {
+  check(key?.startsWith('SB-Mid-server-'), 'Midtrans Sandbox belum aktif', 503)
+  const r = await fetch(url, {
+    method: body ? 'POST' : 'GET',
+    redirect: 'error',
+    signal: AbortSignal.timeout(10000),
+    headers: {
+      Authorization: 'Basic ' + Buffer.from(key + ':').toString('base64'),
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: body && JSON.stringify(body),
+  })
+  check(r.ok, 'Permintaan ke sandbox gagal. Periksa status pesanan.', 502)
+  return r.json()
+}
+export async function checkout(db, actor, id, key, send = request) {
+  const { orderId, url, price } = db.tx(() => {
+    const i = byId(db, 'invoices', id)
+    check(
+      !db.one('SELECT 1 FROM ledger WHERE invoice=?', id),
+      'Tagihan sudah lunas',
+      409,
+    )
+    const old = db.one('SELECT * FROM checkout WHERE invoice=?', id)
+    if (old && old.status === 'open') return old
+    check(old?.status !== 'waiting', 'Cek status pesanan sebelumnya', 409)
+    const orderId = 'PX-' + randomUUID()
+    db.run(
+      "INSERT OR REPLACE INTO checkout VALUES(?,?,NULL,'waiting')",
+      id,
+      orderId,
+    )
+    audit(db, actor, 'Buat pesanan sandbox', id)
+    return { orderId, price: i.price }
+  })
+  if (url) return { url }
+  const result = await send(
+    key,
+    'https://app.sandbox.midtrans.com/snap/v1/transactions',
+    { transaction_details: { order_id: orderId, gross_amount: price } },
+  )
+  const redirect = new URL(result.redirect_url)
+  check(
+    redirect.origin === 'https://app.sandbox.midtrans.com',
+    'URL sandbox tidak valid',
+    502,
+  )
+  db.run(
+    "UPDATE checkout SET url=?,status='open' WHERE orderId=? AND status='waiting'",
+    redirect.href,
+    orderId,
+  )
+  return { url: redirect.href }
+}
+export async function refresh(db, id, key, send = request) {
+  const o = check(db.one('SELECT * FROM checkout WHERE invoice=?', id))
+  if (o.status === 'paid') return { status: 'paid' }
+  const r = await send(
+    key,
+    'https://api.sandbox.midtrans.com/v2/' + o.orderId + '/status',
+  )
+  return db.tx(() => {
+    const i = byId(db, 'invoices', id)
+    check(
+      r.order_id === o.orderId &&
+        r.currency === 'IDR' &&
+        /^\d+(\.0+)?$/.test(r.gross_amount) &&
+        Number(r.gross_amount) === i.price,
+      'Pesanan atau nominal tidak cocok',
+      422,
+    )
+    const current = check(
+      db.one('SELECT * FROM checkout WHERE orderId=?', o.orderId),
+    )
+    if (current.status === 'paid') return { status: 'paid' }
+    const status = r.transaction_status
+    if (['deny', 'cancel', 'expire', 'failure'].includes(status))
+      db.run("UPDATE checkout SET status='closed' WHERE orderId=?", o.orderId)
+    if (
+      ['capture', 'settlement'].includes(status) &&
+      String(r.status_code) === '200' &&
+      (!r.fraud_status || r.fraud_status === 'accept') &&
+      r.transaction_id
+    ) {
+      const date = (
+        r.settlement_time ||
+        r.transaction_time ||
+        localDate()
+      ).slice(0, 10)
+      check(
+        /^\d{4}-\d{2}-\d{2}$/.test(date),
+        'Tanggal gateway tidak valid',
+        422,
+      )
+      settle(db, 'Midtrans Sandbox', {
+        invoice: id,
+        date,
+        amount: i.price,
+        via: 'Sandbox',
+        account: 'Midtrans',
+        reference: 'MID-' + r.transaction_id,
+      })
+      db.run("UPDATE checkout SET status='paid' WHERE orderId=?", o.orderId)
+      return { status: 'paid' }
+    }
+    return { status: 'unpaid' }
+  })
+}
