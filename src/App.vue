@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useTheme } from 'vuetify'
 import {
   Menu,
@@ -144,7 +144,21 @@ async function saved(result, k) {
           ? 'Pelanggan tersimpan · ' + result.invoice
           : 'Tersimpan' + (result.id ? ' · ' + result.id : '')
 }
-onMounted(() => reload(undefined, true))
+let automatic
+onMounted(() => {
+  reload(undefined, true)
+  automatic = setInterval(() => {
+    if (
+      !document.hidden &&
+      db.value &&
+      !busy.value &&
+      !editor.value &&
+      ['Monitor', 'Router', 'Tiket'].includes(page.value)
+    )
+      reload()
+  }, 60000)
+})
+onUnmounted(() => clearInterval(automatic))
 </script>
 <template>
   <v-app :class="['preventix', { night: dark, tight: compact }]">

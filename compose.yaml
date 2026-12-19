@@ -1,0 +1,21 @@
+services:
+  preventix:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:18092:8080"
+    environment:
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      LOCAL_HTTP: ${LOCAL_HTTP:-1}
+      MONITOR_TOKEN: ${MONITOR_TOKEN:-}
+      ZABBIX_URL: ${ZABBIX_URL:-}
+      ZABBIX_TOKEN: ${ZABBIX_TOKEN:-}
+      ZABBIX_ROUTERS: ${ZABBIX_ROUTERS:-}
+    volumes:
+      - preventix-data:/app/data
+    init: true
+    security_opt:
+      - no-new-privileges:true
+volumes:
+  preventix-data:

@@ -8,7 +8,7 @@ import {
   Filter,
 } from '@lucide/vue'
 import { view } from './views'
-import { download, tone } from './format'
+import { download, tone, rp, sum } from './format'
 const props = defineProps({ page: String, db: Object })
 const emit = defineEmits(['open'])
 const q = ref(''),
@@ -28,6 +28,7 @@ const filtered = computed(() =>
         .includes(q.value.trim().toLowerCase()),
   ),
 )
+const cashSelection = computed(() => filtered.value.map((r) => r.item))
 const size = 12
 const shown = computed(() =>
   filtered.value.slice(idx.value * size, (idx.value + 1) * size),
@@ -58,14 +59,13 @@ function exportCsv() {
         'REKONSILIASI',
       ],
       filtered.value.map(({ item: l }) => {
-        const c = props.db.customers.find((c) => c.id === l.customer)
         return [
-          c?.pppoe || l.id,
+          l.pppoe || l.name || l.id,
           l.via,
           l.account,
           l.date,
           l.amount,
-          c?.area,
+          l.area,
           l.reference,
           l.category,
           l.invoice,
@@ -85,8 +85,7 @@ function exportCsv() {
 <template>
   <div v-if="data.summary.length" class="panel stats row">
     <div v-for="s of data.summary" :key="s[0]">
-      <small>{{ s[0] }}</small
-      ><b>{{ s[1] }}</b>
+      <small>{{ s[0] }}</small><b>{{ s[1] }}</b>
     </div>
   </div>
   <section class="panel listing">
@@ -114,6 +113,10 @@ function exportCsv() {
       </button>
     </div>
     <p class="note" v-if="data.note">{{ data.note }}</p>
+    <p class="note" v-if="page === 'Kas' && (q || status)">
+      Hasil filter · {{ cashSelection.length }} transaksi · Bersih
+      <b>{{ rp(sum(cashSelection)) }}</b>
+    </p>
     <div class="table-wrap">
       <table>
         <thead>
@@ -148,8 +151,8 @@ function exportCsv() {
               >
             </td>
             <td class="right">
-              <button v-if="r.form" class="text-link">{{ r.action }}</button
-              ><small v-else>{{ r.action }}</small>
+              <button v-if="r.form" class="text-link">
+                {{ r.action }}</button><small v-else>{{ r.action }}</small>
             </td>
           </tr>
         </tbody>

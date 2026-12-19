@@ -1,0 +1,13 @@
+*
+!package.json
+!package-lock.json
+!public/
+!public/**
+!src/
+!src/**
+!server/
+!server/**
+!tests/
+!tests/**
+!index.html
+!vite.config.js

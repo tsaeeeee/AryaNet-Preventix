@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import { randomUUID } from 'node:crypto'
 import { check, byId, audit, localDate } from './core.js'
 import { settle } from './billing.js'
@@ -40,23 +41,32 @@ export async function checkout(db, actor, id, key, send = request) {
     return { orderId, price: i.price }
   })
   if (url) return { url }
-  const result = await send(
-    key,
-    'https://app.sandbox.midtrans.com/snap/v1/transactions',
-    { transaction_details: { order_id: orderId, gross_amount: price } },
-  )
-  const redirect = new URL(result.redirect_url)
-  check(
-    redirect.origin === 'https://app.sandbox.midtrans.com',
-    'URL sandbox tidak valid',
-    502,
-  )
-  db.run(
-    "UPDATE checkout SET url=?,status='open' WHERE orderId=? AND status='waiting'",
-    redirect.href,
-    orderId,
-  )
-  return { url: redirect.href }
+  try {
+    const result = await send(
+      key,
+      'https://app.sandbox.midtrans.com/snap/v1/transactions',
+      { transaction_details: { order_id: orderId, gross_amount: price } },
+    )
+    const redirect = new URL(result.redirect_url)
+    check(
+      redirect.origin === 'https://app.sandbox.midtrans.com',
+      'URL sandbox tidak valid',
+      502,
+    )
+    db.run(
+      "UPDATE checkout SET url=?,status='open' WHERE orderId=? AND status='waiting'",
+      redirect.href,
+      orderId,
+    )
+    return { url: redirect.href }
+  } catch (error) {
+    // No redirect was delivered for this test-only order.
+    db.run(
+      "UPDATE checkout SET status='closed' WHERE orderId=? AND status='waiting'",
+      orderId,
+    )
+    throw error
+  }
 }
 export async function refresh(db, id, key, send = request) {
   const o = check(db.one('SELECT * FROM checkout WHERE invoice=?', id))
@@ -94,7 +104,7 @@ export async function refresh(db, id, key, send = request) {
         localDate()
       ).slice(0, 10)
       check(
-        /^\d{4}-\d{2}-\d{2}$/.test(date),
+        z.iso.date().safeParse(date).success,
         'Tanggal gateway tidak valid',
         422,
       )

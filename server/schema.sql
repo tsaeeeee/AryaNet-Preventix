@@ -56,3 +56,15 @@ CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, actor TEXT NOT NULL, ac
 CREATE TABLE IF NOT EXISTS checkout(
  invoice TEXT PRIMARY KEY REFERENCES invoices, orderId TEXT UNIQUE NOT NULL, url TEXT, status TEXT NOT NULL
 ) STRICT;
+-- Freeze customer identifiers when a payment enters the ledger.
+CREATE TABLE IF NOT EXISTS receipt_customers(
+ receipt TEXT PRIMARY KEY REFERENCES ledger,
+ pppoe TEXT,
+ area TEXT NOT NULL,
+ name TEXT NOT NULL
+) STRICT;
+CREATE TRIGGER IF NOT EXISTS capture_receipt_customer AFTER INSERT ON ledger WHEN NEW.invoice IS NOT NULL
+BEGIN
+ INSERT INTO receipt_customers(receipt,pppoe,area,name)
+ SELECT NEW.id,c.pppoe,c.area,i.name FROM invoices i JOIN customers c ON i.customer=c.id WHERE i.id=NEW.invoice;
+END;

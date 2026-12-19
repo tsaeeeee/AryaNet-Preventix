@@ -121,6 +121,7 @@ async function copy() {
 }
 async function submit(endpoint = path[k]) {
   if (busy.value || !endpoint || readonly) return
+  if (['cash', 'payment', 'payout'].includes(k) && !f.value.confirm) return
   busy.value = true
   error.value = ''
   try {
@@ -435,6 +436,10 @@ async function submit(endpoint = path[k]) {
           <dl>
             <dt>Tanggal</dt>
             <dd>{{ fmt(r.date) }}</dd>
+            <template v-if="r.customer"
+              ><dt>Pelanggan</dt>
+              <dd>{{ r.name || r.customer }} · {{ r.area }}</dd></template
+            >
             <dt>Atas nama</dt>
             <dd>{{ r.account }}</dd>
             <dt>Referensi</dt>

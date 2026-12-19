@@ -120,8 +120,7 @@ const compact = (n) =>
         </button>
       </div>
       <div class="row chart-head">
-        <b>{{ rp(stats.ins - stats.outs) }}</b
-        ><small>Arus kas bersih</small>
+        <b>{{ rp(stats.ins - stats.outs) }}</b><small>Arus kas bersih</small>
       </div>
       <div class="plot" @mouseleave="selected = null">
         <span
@@ -158,8 +157,8 @@ const compact = (n) =>
               ) + '%',
           }"
         >
-          <b>{{ fmt(stats.points[selected].date) }}</b
-          ><br />Masuk {{ rp(stats.points[selected].in) }}<br />Keluar
+          <b>{{ fmt(stats.points[selected].date) }}</b><br />Masuk
+          {{ rp(stats.points[selected].in) }}<br />Keluar
           {{ rp(stats.points[selected].out) }}
         </div>
       </div>
@@ -231,8 +230,7 @@ const compact = (n) =>
             @click="emit('open', 'invoice', i)"
           >
             <td>
-              <b>{{ i.name }}</b
-              ><small>{{ i.plan }}</small>
+              <b>{{ i.name }}</b><small>{{ i.plan }}</small>
             </td>
             <td>{{ i.id }}</td>
             <td>{{ fmt(i.due) }}</td>

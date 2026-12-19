@@ -6,6 +6,7 @@ import {
   Wallet,
   ClipboardList,
   RadioTower,
+  Router,
   NotebookText,
   BadgePercent,
   MessagesSquare,
@@ -54,6 +55,7 @@ export const pages = [
     'Catat sampel',
     'observation',
   ],
+  ['Router', 'Perangkat jaringan', Router, ops, 'Operasional'],
   [
     'Laporan',
     'Laporan teknis',
@@ -188,7 +190,7 @@ export function view(db, page) {
           row(
             l,
             [
-              [l.id, l.category],
+              [l.id, l.name || l.category],
               fmt(l.date),
               l.via,
               l.account,
@@ -198,7 +200,9 @@ export function view(db, page) {
             l.reconciled ? 'Cocok' : 'Belum',
             'receipt',
             'Detail',
-            [l.invoice, l.reference].join(' '),
+            [l.invoice, l.reference, l.customer, l.area, l.pppoe, l.name].join(
+              ' ',
+            ),
           ),
         ),
         [
@@ -233,6 +237,48 @@ export function view(db, page) {
           ['Selesai', tickets.filter((t) => t.closed).length],
         ],
       )
+    case 'Router': {
+      const speed = (n) =>
+        n == null
+          ? '—'
+          : (n / 1e6).toLocaleString('id-ID', { maximumFractionDigits: 2 }) +
+            ' Mbps'
+      return table(
+        [
+          'Perangkat',
+          'Lokasi',
+          'Uptime hardware',
+          'RX',
+          'TX',
+          'Sampel',
+          'Kondisi data',
+        ],
+        db.routers.map((r) => {
+          const state = !r.sampled
+            ? 'Tanpa data'
+            : Date.now() - Date.parse(r.sampled) > 300000
+              ? 'Kedaluwarsa'
+              : 'Terkini'
+          return row(
+            { ...r, id: r.name },
+            [
+              r.name,
+              r.site,
+              duration(r.uptime),
+              speed(r.rx),
+              speed(r.tx),
+              fmt(r.sampled, true),
+              state,
+            ],
+            state,
+          )
+        }),
+        [],
+        db.demo
+          ? 'Data simulasi untuk router. Uptime hardware dihitung sejak router menyala.'
+          : 'Data dari item Zabbix yang dipetakan. Data lebih dari 5 menit ditandai kedaluwarsa.',
+      )
+    }
     case 'Monitor': {
       const mindex = Object.fromEntries(metrics.map((m) => [m.customer, m]))
       return table(
@@ -244,11 +290,16 @@ export function view(db, page) {
           'Suhu (°C)',
           'Uptime perangkat',
           'Uptime PPP',
+          'Inform ACS',
           'Sampel terakhir',
         ],
         active.map((c) => {
           const m = mindex[c.id] || {}
-          const state = m.maintenance ? 'Maintenance' : m.ppp || 'Unknown'
+          const state = m.maintenance
+            ? 'Maintenance'
+            : m.sampled && Date.now() - Date.parse(m.sampled) > 360000
+              ? 'Kedaluwarsa'
+              : m.ppp || 'Unknown'
           return row(
             { customer: c.id, ...m },
             [
@@ -259,6 +310,14 @@ export function view(db, page) {
               m.temp,
               duration(m.deviceUptime),
               duration(m.sessionUptime),
+              m.lastInform
+                ? [
+                    fmt(m.lastInform, true),
+                    Date.now() - Date.parse(m.lastInform) > 3300000
+                      ? 'Periksa ACS'
+                      : '',
+                  ]
+                : null,
               fmt(m.sampled, true),
             ],
             state,

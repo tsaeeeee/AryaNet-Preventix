@@ -287,3 +287,41 @@ test('sandbox checks server status, identity, nominal, currency and fraud before
   await Promise.all([verify(), verify()])
   assert.equal(db.one('SELECT COUNT(*) n FROM ledger').n, 1)
 })
+
+test('receipt metadata stays stable after changing customer area and login', (t) => {
+  const db = fixture(t)
+  const { id, invoice } = saveCustomer(db, user, { ...base, pppoe: 'old' })
+  const receipt = manualPay(db, user.name, { ...payment, invoice })
+  saveCustomer(
+    db,
+    user,
+    { ...base, area: 'new', pppoe: 'new', revision: 1 },
+    id,
+  )
+  const old = db.one(
+    'SELECT * FROM receipt_customers WHERE receipt=?',
+    receipt.id,
+  )
+  assert.equal(old.area, base.area)
+  assert.equal(old.pppoe, 'old')
+})
+test('invalid sandbox link fails closed and does not prevent retry', async (t) => {
+  const db = fixture(t)
+  const { invoice } = saveCustomer(db, user, base)
+  await assert.rejects(
+    checkout(db, user.name, invoice, '', async () => ({
+      redirect_url: 'https://example.test/wrong',
+    })),
+  )
+  assert.equal(db.one('SELECT status FROM checkout').status, 'closed')
+  assert.equal(db.one('SELECT COUNT(*) n FROM ledger').n, 0)
+  const url = 'https://app.sandbox.midtrans.com/retry'
+  assert.equal(
+    (
+      await checkout(db, user.name, invoice, '', async () => ({
+        redirect_url: url,
+      }))
+    ).url,
+    url,
+  )
+})

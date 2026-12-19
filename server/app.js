@@ -74,7 +74,7 @@ function dashboard(db, me, period) {
       : [],
     ledger: billing
       ? db.all(
-          'SELECT l.*,i.customer FROM ledger l LEFT JOIN invoices i ON i.id=l.invoice WHERE substr(l.date,1,7)=? ORDER BY l.date DESC,l.rowid DESC',
+          'SELECT l.*,i.customer,c.pppoe,c.area,c.name FROM ledger l LEFT JOIN invoices i ON i.id=l.invoice LEFT JOIN receipt_customers c ON c.receipt=l.id WHERE substr(l.date,1,7)=? ORDER BY l.date DESC,l.rowid DESC',
           period,
         )
       : [],
@@ -116,7 +116,13 @@ function dashboard(db, me, period) {
 }
 export function createApp(
   db,
-  { demo = false, key = '', monitorToken = '', secure = true } = {},
+  {
+    demo = false,
+    key = '',
+    monitorToken = '',
+    secure = true,
+    routers = () => [],
+  } = {},
 ) {
   const app = express()
   app.disable('x-powered-by')
@@ -160,6 +166,7 @@ export function createApp(
     rateLimit({
       windowMs: 900000,
       limit: 20,
+      skipSuccessfulRequests: true,
       message: { error: 'Terlalu banyak percobaan masuk' },
     }),
     async (req, res) => {
@@ -217,7 +224,12 @@ export function createApp(
       .string()
       .regex(/^20\d\d-(0[1-9]|1[0-2])$/)
       .parse(req.query.period || localDate().slice(0, 7))
-    res.json({ ...dashboard(db, req.user, period), demo, sandbox: !!key })
+    res.json({
+      ...dashboard(db, req.user, period),
+      routers: operations.includes(req.user.role) ? routers() : [],
+      demo,
+      sandbox: demo && !!key,
+    })
   })
   const post = (path, roles, fn, transaction = true) =>
     app.post('/api/' + path, async (req, res) => {
@@ -265,7 +277,7 @@ export function createApp(
         amount: i.price,
       })
     })
-  if (key) {
+  if (demo && key) {
     post(
       'checkout/:id',
       finance,
