@@ -82,7 +82,7 @@ export async function seed(db) {
         manualPay(db, u.name, {
           invoice,
           via,
-          date: at(1 + ((i * 17 + Math.floor(i / 3)) % day)),
+          date: at(1 + (Math.floor(Math.abs(Math.sin(i * 1.41)) * 107) % day)),
           account: via === 'Cash' ? 'Loket pusat' : name,
           reference: 'TEST-' + i,
           amount: price,

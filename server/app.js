@@ -74,7 +74,7 @@ function dashboard(db, me, period) {
       : [],
     ledger: billing
       ? db.all(
-          'SELECT * FROM ledger WHERE substr(date,1,7)=? ORDER BY date DESC,rowid DESC',
+          'SELECT l.*,i.customer FROM ledger l LEFT JOIN invoices i ON i.id=l.invoice WHERE substr(l.date,1,7)=? ORDER BY l.date DESC,l.rowid DESC',
           period,
         )
       : [],
@@ -305,12 +305,10 @@ export function createApp(
     if (err instanceof Problem)
       return res.status(err.status).json({ error: err.message })
     if (err.message?.includes('UNIQUE constraint failed'))
-      return res
-        .status(409)
-        .json({
-          error:
-            'Duplikat. Periksa nomor referensi, akun, PPPoE, atau tiket aktif.',
-        })
+      return res.status(409).json({
+        error:
+          'Duplikat. Periksa nomor referensi, akun, PPPoE, atau tiket aktif.',
+      })
     if (err.type === 'entity.parse.failed' || err.type === 'entity.too.large')
       return res.status(400).json({ error: 'Format tidak valid' })
     console.error('Kesalahan layanan', req.method, err.code || err.name)

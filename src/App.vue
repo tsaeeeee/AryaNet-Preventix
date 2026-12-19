@@ -1,0 +1,381 @@
+<script setup>
+import { ref, computed, watch, onMounted } from 'vue'
+import { useTheme } from 'vuetify'
+import {
+  Menu,
+  X,
+  Moon,
+  Sun,
+  LogOut,
+  Plus,
+  ChevronLeft,
+  ChevronRight,
+  CalendarDays,
+  RotateCw,
+  PanelLeft,
+  ArrowRight,
+  Eye,
+  EyeOff,
+} from '@lucide/vue'
+import { pages } from './views.js'
+import { api, initials, month } from './format.js'
+import Overview from './Overview.vue'
+import Editor from './Editor.vue'
+import Records from './Records.vue'
+const theme = useTheme()
+const db = ref(null),
+  page = ref(''),
+  editor = ref(null),
+  busy = ref(true),
+  error = ref(''),
+  email = ref(''),
+  password = ref(''),
+  shown = ref(false)
+const toast = ref(''),
+  menu = ref(false),
+  compact = ref(false),
+  dark = ref(localStorage.getItem('night') === 'true')
+const links = computed(() =>
+  db.value
+    ? pages.filter(
+        (item) =>
+          item[3].includes(db.value.me.role) &&
+          !(db.value.me.role === 'Teknisi' && item[0] === 'Pelanggan'),
+      )
+    : [],
+)
+const current = computed(
+  () => links.value.find((item) => item[0] === page.value) || links.value[0],
+)
+const byMonth = computed(() =>
+  ['Ringkasan', 'Tagihan', 'Kas', 'Laporan'].includes(page.value),
+)
+watch(
+  dark,
+  (v) => {
+    theme.change(v ? 'dark' : 'light')
+    localStorage.setItem('night', String(v))
+  },
+  { immediate: true },
+)
+function go(p) {
+  page.value = links.value.find((x) => x[0] === p)?.[0] || links.value[0][0]
+  menu.value = false
+  editor.value = null
+  window.scrollTo(0, 0)
+  document.title = current.value[1] + ' | AryaNet Preventix'
+}
+async function reload(period = db.value?.period, quiet = false) {
+  if (!quiet) busy.value = true
+  error.value = ''
+  try {
+    db.value = await api('state' + (period ? '?period=' + period : ''))
+    if (!page.value)
+      go(db.value.me.role === 'Teknisi' ? 'Tiket' : links.value[0][0])
+  } catch (e) {
+    if (e.code === 401) {
+      db.value = null
+      page.value = ''
+      editor.value = null
+    }
+    if (!quiet || e.code !== 401) error.value = e.message
+  } finally {
+    busy.value = false
+  }
+}
+function shift(n) {
+  const [y, m] = db.value.period.split('-').map(Number)
+  reload(new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7))
+}
+async function login() {
+  if (busy.value) return
+  error.value = ''
+  busy.value = true
+  try {
+    await api('login', { email: email.value.trim(), password: password.value })
+    password.value = ''
+    await reload()
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    busy.value = false
+  }
+}
+async function logout() {
+  try {
+    await api('logout', {})
+  } catch (e) {
+    if (e.code !== 401) {
+      error.value = e.message
+      return
+    }
+  }
+  page.value = ''
+  db.value = null
+  password.value = ''
+  email.value = ''
+  menu.value = false
+  error.value = ''
+  toast.value = ''
+  document.title = 'AryaNet Preventix'
+}
+function open(kind, item) {
+  editor.value = { kind, item }
+}
+async function saved(result, k) {
+  const invoice = editor.value?.item?.id
+  editor.value = null
+  const period = ['cash', 'payout', 'customer', 'cycle', 'report'].includes(k)
+    ? db.value.day.slice(0, 7)
+    : db.value.period
+  await reload(period)
+  if (!db.value) return
+  if (k === 'invoice' && result.url)
+    open(
+      'invoice',
+      db.value.invoices.find((i) => i.id === invoice),
+    )
+  toast.value =
+    k === 'cycle'
+      ? result.count + ' tagihan baru diterbitkan'
+      : result.status === 'unpaid'
+        ? 'Pembayaran belum terverifikasi'
+        : result.invoice
+          ? 'Pelanggan tersimpan · ' + result.invoice
+          : 'Tersimpan' + (result.id ? ' · ' + result.id : '')
+}
+onMounted(() => reload(undefined, true))
+</script>
+<template>
+  <v-app :class="['preventix', { night: dark, tight: compact }]">
+    <div v-if="!db" class="login">
+      <aside class="cover">
+        <div class="brand">
+          <img src="/mark.svg" alt="" />
+          <div>Preventix<small>ARYANET</small></div>
+        </div>
+        <svg viewBox="0 0 700 540" aria-hidden="true" fill="none">
+          <defs>
+            <linearGradient id="fiber" x2="0" y2="1">
+              <stop stop-color="#ffbc75" />
+              <stop offset="1" stop-color="#ff6723" stop-opacity=".24" />
+            </linearGradient>
+          </defs>
+          <g stroke="url(#fiber)" stroke-width="1.4">
+            <path
+              v-for="n in 44"
+              :key="n"
+              :d="
+                'M-40 ' +
+                (360 + n * 3) +
+                ' C180 ' +
+                (352 - n * 5) +
+                ' 165 ' +
+                (490 + n * 5) +
+                ' 350 ' +
+                (260 + n * 3) +
+                ' S530 ' +
+                (50 + n * 6) +
+                ' 750 ' +
+                (80 + n * 5)
+              "
+            />
+          </g>
+          <g fill="#ffad6e" stroke="#ff955455" stroke-width="16">
+            <circle cx="350" cy="263" r="5" />
+            <circle cx="500" cy="116" r="4" />
+            <circle cx="127" cy="339" r="5" />
+          </g>
+        </svg>
+        <div class="cover-copy">
+          <small>ARYANET &nbsp; / &nbsp; OPERASIONAL</small>
+          <h1>Satu ruang kerja<br />untuk setiap koneksi.</h1>
+        </div>
+      </aside>
+      <div class="sign">
+        <form @submit.prevent="login">
+          <img class="mobile" src="/mark.svg" width="46" alt="AryaNet" />
+          <small>ARYANET PREVENTIX</small>
+          <h1>Masuk ke Preventix</h1>
+          <p class="muted">Gunakan akun tim AryaNet.</p>
+          <v-text-field
+            v-model="email"
+            type="email"
+            autocomplete="username"
+            label="Alamat email"
+            required
+          />
+          <div class="password">
+            <v-text-field
+              v-model="password"
+              :type="shown ? 'text' : 'password'"
+              autocomplete="current-password"
+              label="Kata sandi"
+              required
+            />
+            <button
+              class="icon"
+              type="button"
+              aria-label="Tampilkan kata sandi"
+              @click="shown = !shown"
+            >
+              <EyeOff v-if="shown" :size="17" /><Eye v-else :size="17" />
+            </button>
+          </div>
+          <p v-if="error" class="red" role="alert">{{ error }}</p>
+          <v-btn type="submit" color="primary" block height="46" :loading="busy"
+            >Masuk <ArrowRight :size="17"
+          /></v-btn>
+        </form>
+      </div>
+    </div>
+    <template v-else>
+      <div v-if="menu" class="shade" @click="menu = false"></div>
+      <aside :class="['sidebar', { show: menu }]">
+        <div class="brand">
+          <img src="/mark.svg" alt="" />
+          <div>Preventix<small>ARYANET</small></div>
+          <button
+            class="icon mobile"
+            aria-label="Tutup menu"
+            @click="menu = false"
+          >
+            <X :size="18" />
+          </button>
+        </div>
+        <nav>
+          <template v-for="(item, i) in links" :key="item[0]">
+            <small v-if="!i || item[4] !== links[i - 1][4]">{{
+              item[4]
+            }}</small>
+            <button
+              :class="{ active: page === item[0] }"
+              :title="item[1]"
+              :aria-label="item[1]"
+              @click="go(item[0])"
+            >
+              <component :is="item[2]" :size="18" /><span>{{ item[1] }}</span
+              ><em
+                v-if="item[0] === 'Tiket' && db.tickets.some((t) => !t.closed)"
+                >{{ db.tickets.filter((t) => !t.closed).length }}</em
+              >
+            </button>
+          </template>
+        </nav>
+        <div class="profile row">
+          <span class="avatar">{{ initials(db.me.name) }}</span>
+          <div>
+            {{ db.me.name }}<small>{{ db.me.role }}</small>
+          </div>
+          <button
+            class="icon"
+            title="Keluar"
+            aria-label="Keluar"
+            @click="logout"
+          >
+            <LogOut :size="17" />
+          </button>
+        </div>
+      </aside>
+      <main>
+        <div class="top row">
+          <button
+            class="icon desktop"
+            @click="compact = !compact"
+            aria-label="Ringkas menu"
+          >
+            <PanelLeft :size="18" />
+          </button>
+          <button class="icon mobile" @click="menu = true" aria-label="Menu">
+            <Menu :size="20" />
+          </button>
+          <span class="path">AryaNet</span
+          ><ChevronRight class="path" :size="14" /><b>Preventix</b>
+          <div class="right-tools row">
+            <span v-if="db.demo" class="sandbox">Data demo</span>
+            <button
+              class="icon"
+              title="Muat ulang"
+              aria-label="Muat ulang"
+              :disabled="busy"
+              @click="reload()"
+            >
+              <RotateCw :class="{ spin: busy }" :size="17" />
+            </button>
+            <button
+              class="icon"
+              title="Ganti tema"
+              aria-label="Ganti tema"
+              @click="dark = !dark"
+            >
+              <Sun v-if="dark" :size="19" /><Moon v-else :size="18" />
+            </button>
+          </div>
+        </div>
+        <div class="page">
+          <div class="row space heading wrap">
+            <h1>{{ current[1] }}</h1>
+            <div class="row wrap">
+              <div v-if="byMonth" class="month row">
+                <button
+                  class="icon"
+                  aria-label="Bulan sebelumnya"
+                  :disabled="busy || db.period === '2000-01'"
+                  @click="shift(-1)"
+                >
+                  <ChevronLeft :size="15" />
+                </button>
+                <button
+                  class="row month-label"
+                  title="Kembali ke bulan ini"
+                  @click="reload(db.day.slice(0, 7))"
+                  :disabled="busy"
+                >
+                  <CalendarDays :size="15" />{{ month(db.period) }}
+                </button>
+                <button
+                  class="icon"
+                  aria-label="Bulan berikutnya"
+                  @click="shift(1)"
+                  :disabled="busy || db.period >= db.day.slice(0, 7)"
+                >
+                  <ChevronRight :size="15" />
+                </button>
+              </div>
+              <v-btn
+                v-if="current[5]"
+                color="primary"
+                :disabled="busy"
+                @click="open(current[6])"
+                ><Plus :size="16" />{{ current[5] }}</v-btn
+              >
+            </div>
+          </div>
+          <p v-if="error" class="red" role="alert">{{ error }}</p>
+          <Overview
+            v-if="page === 'Ringkasan'"
+            :db="db"
+            @go="go"
+            @open="open"
+          />
+          <Records v-else :key="page" :db="db" :page="page" @open="open" />
+        </div>
+      </main>
+      <Editor
+        v-if="editor"
+        :key="editor.kind"
+        v-bind="editor"
+        :db="db"
+        @open="open"
+        @saved="saved"
+        @close="editor = null"
+      />
+      <v-snackbar
+        :model-value="!!toast"
+        @update:model-value="toast = ''"
+        :timeout="2700"
+        >{{ toast }}</v-snackbar
+      >
+    </template>
+  </v-app>
+</template>
