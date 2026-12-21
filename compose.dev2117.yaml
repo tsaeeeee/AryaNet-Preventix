@@ -2,18 +2,27 @@
 name: aryanet-preventix-2117
 services:
   preventix:
-    image: aryanet-preventix-2117:${DEV_TAG:?Run deploy/dev2117.sh}
-    build: .
+    image: ${DEV_IMAGE:?Run deploy/dev2117.sh}
     pull_policy: never
+    working_dir: /app
     command: ["node", "server/dev2117.js", "serve"]
     labels:
       id.aryanet.preventix.instance: "synthetic-2117"
     user: "${DEV_UID:?Missing uid}:${DEV_GID:?Missing gid}"
     environment:
+      NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=160
+      UV_THREADPOOL_SIZE: "2"
       PREVENTIX_MODE: demo-2117
     ports:
       - "127.0.0.1:18092:8080"
     volumes:
+      - type: bind
+        source: ${DEV_APP:?Missing release directory}
+        target: /app
+        read_only: true
+        bind:
+          create_host_path: false
       - type: bind
         source: ${DEV_DATA:?Missing data directory}
         target: /app/data
@@ -28,7 +37,8 @@ services:
     security_opt:
       - no-new-privileges:true
     cpus: 0.50
-    mem_limit: 512m
+    mem_limit: 384m
+    memswap_limit: 384m
     pids_limit: 128
     logging:
       driver: json-file

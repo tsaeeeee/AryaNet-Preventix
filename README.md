@@ -27,13 +27,17 @@ git pull --ff-only origin feature/secure-access-uat
 bash deploy/dev2117.sh
 ```
 
-Gunakan hanya `compose.dev2117.yaml` melalui skrip ini. Proyek memiliki satu service dengan batas runtime 0,5 CPU dan 512 MiB. Build memerlukan ruang dan memori tambahan. Skrip memeriksa hostname, port, checkout, dan resource sebelum build. Skrip memakai commit Git yang sudah diambil, tanpa file lokal atau konfigurasi integrasi. Tunggu `PREVENTIX_DEV_2117_OK`. Jalankan `bash deploy/dev2117.sh status` untuk melihat status atau `bash deploy/dev2117.sh stop` untuk menghentikan demo.
+Gunakan hanya `compose.dev2117.yaml` melalui skrip ini. Skrip memeriksa hostname, port, checkout, dan kapasitas VM. Batas container adalah 0,5 CPU dan 384 MiB. Sebelum start, skrip mensyaratkan minimal 768 MiB pada `MemAvailable` untuk menyisakan ruang bagi layanan lain. Skrip tidak menjalankan npm atau Docker build di VM. Tunggu `PREVENTIX_DEV_2117_OK`. Jalankan `bash deploy/dev2117.sh status` untuk melihat status atau `bash deploy/dev2117.sh stop` untuk menghentikan demo.
+
+Skrip mengambil aset UI dan dependensi Node dari branch privat `build/dev2117` memakai deploy key yang sama. Commit paket dan SHA-256 dipatok di `deploy/dev2117.bundle`. Skrip menolak paket jika input build berubah atau checksum tidak sesuai. Kode server berasal dari commit checkout. Image resmi `node:24-bookworm-slim` diambil jika belum tersedia dan digest lokal dicatat per rilis. Folder aplikasi dipasang read-only. Hanya direktori data demo dan tmpfs yang dapat ditulis oleh aplikasi.
 
 Gunakan SSH port forwarding ke `127.0.0.1:18092` di VM, lalu buka [Preventix](http://127.0.0.1:18092) di komputer sendiri. Demo ini menggunakan HTTP lokal tanpa MFA. Jangan tambahkan domain, reverse proxy publik, data asli, atau kredensial provider. Hanya untuk pengujian internal oleh pemegang akun SSH. Untuk akses bersama, gunakan konfigurasi HTTPS dan MFA terpisah.
 
 Login acak untuk tujuh akun disimpan di `~/.local/share/aryanet-preventix-2117/accounts.txt` dengan akses khusus pemilik. Baca hanya di terminal privat. Pilih `finance@demo.test` untuk dashboard keuangan dan `checker@demo.test` untuk pemeriksaan kedua. Jangan kirim file itu bersama log. Data dibuat satu kali dari 96 pelanggan sintetis. Tagihan contoh mengikuti tanggal inisialisasi tanpa siklus otomatis berikutnya.
 
-Saat upgrade, skrip membangun image lebih dulu, menghentikan hanya Preventix, dan menjalankan versi baru dengan salinan database. Jika pemeriksaan awal gagal, skrip mencoba menjalankan kembali versi lama beserta datanya. `active.env` menunjuk direktori aktif. Salinan lama dan image lama tetap di VM untuk pemulihan. Pantau ruang disk secara berkala. Backup tersebut berada pada VM yang sama.
+Saat upgrade, skrip menyiapkan paket lebih dulu, menghentikan hanya Preventix, dan menjalankan versi baru dengan salinan database. Jika pemeriksaan awal gagal, skrip mencoba menjalankan kembali versi lama beserta datanya. `active.env` menunjuk direktori aplikasi dan data aktif. Salinan lama tetap di VM untuk pemulihan. Pantau ruang disk secara berkala. Backup tersebut berada pada VM yang sama.
+
+Untuk memperbarui paket, gunakan checkout bersih pada mesin build dengan Node 24 dan GNU tar. Jalankan `npm ci && npm test && npm run build && node deploy/package-dev2117.mjs /tmp/dev2117.tgz`. Uji hasil ekstraksi dengan kode server tanpa node_modules dari checkout. Simpan hasil sebagai `deploy/dev2117.tgz` pada branch `build/dev2117` dengan input build yang sama, pertahankan histori branch, lalu catat SHA commit paket dan checksum yang dicetak, dipisahkan satu spasi, di `deploy/dev2117.bundle` pada branch aplikasi. Jangan sertakan data, kata sandi, atau file konfigurasi VM.
 
 ## Hak akses dan skenario uji
 

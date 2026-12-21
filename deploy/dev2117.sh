@@ -10,7 +10,7 @@ project=aryanet-preventix-2117
 state="$HOME/.local/share/$project"
 action=${1:-deploy}
 case "$action" in deploy|status|stop) ;; *) fail "Use deploy, status or stop." ;; esac
-for tool in git docker curl flock ss openssl tar; do command -v "$tool" >/dev/null || fail "Missing $tool"; done
+for tool in git docker curl flock ss openssl tar sha256sum; do command -v "$tool" >/dev/null || fail "Missing $tool"; done
 [[ ! -L $state ]] || fail "Unexpected state directory link"
 mkdir -p "$state"
 [[ -O $state ]] || fail "Check ownership of $state"
@@ -18,7 +18,7 @@ chmod 700 "$state"
 exec 9>"$state/lock"
 flock -n 9 || fail "Another Preventix operation is in progress"
 
-unset DEV_TAG DEV_DATA DEV_UID DEV_GID COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES
+unset DEV_TAG DEV_IMAGE DEV_APP DEV_DATA DEV_UID DEV_GID COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES
 unset DOCKER_CONTEXT DOCKER_HOST DOCKER_TLS_VERIFY DOCKER_CERT_PATH
 engine=(docker --host unix:///var/run/docker.sock)
 if ! "${engine[@]}" info >/dev/null 2>&1; then
@@ -61,6 +61,14 @@ if [[ -n $listeners || -n $published ]]; then
   [[ -z $listeners || $(awk '{print $4}' <<<"$listeners" | sort -u) == 127.0.0.1:18092 ]] || fail "Conflicting listener on 18092"
 fi
 
+check_memory() {
+  local available
+  available=$(awk '/^MemAvailable:/ {print int($2/1024)}' /proc/meminfo)
+  [[ $available =~ ^[0-9]+$ ]] || fail "Cannot determine MemAvailable"
+  echo "VM available: $available MiB. Demo limit: 384 MiB."
+  (( available >= 768 )) || fail "Need 768 MiB available for startup. No services stopped."
+}
+
 verify() {
   local id code
   id=$(dc "$1" ps -q preventix) || return 1
@@ -80,31 +88,61 @@ if [[ -f $active ]]; then
   prior=$(sed -n 's/^DEV_DATA=//p' "$active")
   [[ $prior == "$state"/data.* && -f "$prior/synthetic.sqlite" ]] || fail "Expected demo data is missing"
   if grep -Fxq "DEV_TAG=$tag" "$active"; then
+    if [[ -n $container ]] && verify "$active"; then
+      success
+      exit 0
+    fi
+    check_memory
     start "$active" || fail "Existing release could not start or pass verification"
     success
     exit 0
   fi
 fi
 
+check_memory
 root=$(dk info --format '{{.DockerRootDir}}')
 free=$(df -Pk "$root" | awk 'END{print $4}')
 (( free >= 2097152 )) || fail "Need at least 2 GiB of free space on the Docker filesystem"
-awk '/^MemAvailable:/{ok=$2>=1572864} END{exit !ok}' /proc/meminfo || fail "Less than 1.5 GiB of available RAM for build"
+free=$(df -Pk "$state" | awk 'END{print $4}')
+(( free >= 262144 )) || fail "Need 256 MiB for releases and database copies"
+
+# The single-branch checkout does not normally fetch build artifacts.
+read -r bundle checksum < deploy/dev2117.bundle
+[[ $bundle =~ ^[a-f0-9]{40}$ && $checksum =~ ^[a-f0-9]{64}$ ]] || fail "Invalid release manifest"
+echo "Checking prebuilt UI and runtime dependencies"
+if ! git cat-file -e "$bundle:deploy/dev2117.tgz" 2>/dev/null; then
+  git fetch --no-tags origin refs/heads/build/dev2117:refs/remotes/origin/build/dev2117
+fi
+git diff --quiet "$bundle" "$tag" -- src public server/labels.js package.json package-lock.json index.html vite.config.js ||
+  fail "Prebuilt assets need refreshing for this checkout"
+app=$(mktemp -d "$state/app.XXXXXXXX")
+(
+  archive=$(mktemp "$state/bundle.XXXXXXXX")
+  trap 'rm -f -- "$archive"' EXIT
+  git show "$bundle:deploy/dev2117.tgz" > "$archive"
+  printf '%s  %s\n' "$checksum" "$archive" | sha256sum --check --status || fail "Release checksum mismatch"
+  tar --no-same-owner -xzf "$archive" -C "$app" dist node_modules
+)
+git archive --format=tar "$tag" server package.json | tar -xf - -C "$app"
+mkdir "$app/data"
+[[ -s $app/dist/index.html && -s $app/server/dev2117.js && -s $app/node_modules/express/package.json ]] ||
+  fail "Incomplete release"
+
+# Pull only the official runtime if absent. Pin the exact local digest for rollback.
+runtime=node:24-bookworm-slim
+if ! dk image inspect "$runtime" >/dev/null 2>&1; then dk pull "$runtime"; fi
+image=$(dk image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$runtime" |
+  awk '/^(docker.io\/library\/)?node@sha256:/ && !found {print; found=1}')
+[[ $image =~ ^(docker\.io/library/)?node@sha256:[a-f0-9]{64}$ ]] || fail "No verified Node runtime digest"
 data=$(mktemp -d "$state/data.XXXXXXXX")
 candidate="$state/candidate.env"
-printf 'DEV_UID=%s\nDEV_GID=%s\nDEV_TAG=%s\nDEV_DATA=%s\n' "$(id -u)" "$(id -g)" "$tag" "$data" > "$candidate"
+printf 'DEV_UID=%s\nDEV_GID=%s\nDEV_TAG=%s\nDEV_DATA=%s\nDEV_APP=%s\nDEV_IMAGE=%s\n' \
+  "$(id -u)" "$(id -g)" "$tag" "$data" "$app" "$image" > "$candidate"
 dc "$candidate" config --quiet
-echo "Building Preventix $tag before touching the running service"
-(
-  build=$(mktemp -d "$state/build.XXXXXXXX")
-  trap 'rm -rf -- "$build"' EXIT
-  # Only tracked files, with readable container permissions even after a private clone.
-  git -c tar.umask=0022 archive --format=tar "$tag" | (umask 022; tar -xf - -C "$build")
-  cd "$build"
-  dc "$candidate" build preventix
-)
+check_memory
 changes=$(git status --porcelain)
-[[ $(git rev-parse HEAD) == "$tag" && -z $changes ]] || fail "Checkout changed during build"
+[[ $(git rev-parse HEAD) == "$tag" && -z $changes ]] || fail "Checkout changed during preparation"
+echo "Starting prebuilt Preventix $tag"
 
 # Keep the old database intact for recovery. Only the candidate writes its copy.
 recover() {
