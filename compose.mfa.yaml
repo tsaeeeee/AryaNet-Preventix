@@ -1,0 +1,13 @@
+# Pakai bersama compose.yaml di belakang reverse proxy HTTPS internal.
+services:
+  preventix:
+    environment:
+      LOCAL_HTTP: "0"
+      STAFF_TOTP_FILE: /run/secrets/preventix-mfa.json
+    volumes:
+      - type: bind
+        source: ${PREVENTIX_MFA_SOURCE:?Isi path absolut file MFA pada host}
+        target: /run/secrets/preventix-mfa.json
+        read_only: true
+        bind:
+          create_host_path: false

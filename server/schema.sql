@@ -3,8 +3,12 @@ PRAGMA journal_mode = WAL;
 PRAGMA busy_timeout = 5000;
 CREATE TABLE IF NOT EXISTS users(
  id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT UNIQUE COLLATE NOCASE NOT NULL,
- role TEXT NOT NULL CHECK(role IN ('Admin','Finance','Teknisi','Sales')),
- hash TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1
+ role TEXT NOT NULL CHECK(role IN ('Admin','Finance','Teknisi','Sales','NOCC','Customer')),
+ hash TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
+ customerRef TEXT REFERENCES customers(id), area TEXT, site TEXT,
+ CHECK((role='Customer')=(customerRef IS NOT NULL)),
+ CHECK((role='NOCC')=(area IS NOT NULL)),
+ CHECK(role='NOCC' OR site IS NULL)
 ) STRICT;
 CREATE TABLE IF NOT EXISTS sessions(
  token TEXT PRIMARY KEY, uid INTEGER REFERENCES users, expires INTEGER NOT NULL
@@ -68,3 +72,24 @@ BEGIN
  INSERT INTO receipt_customers(receipt,pppoe,area,name)
  SELECT NEW.id,c.pppoe,c.area,i.name FROM invoices i JOIN customers c ON i.customer=c.id WHERE i.id=NEW.invoice;
 END;
+
+CREATE TABLE IF NOT EXISTS plans(
+ id INTEGER PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE, price INTEGER NOT NULL CHECK(price>0),
+ enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1))
+) STRICT;
+CREATE UNIQUE INDEX IF NOT EXISTS active_plan_name ON plans(name) WHERE enabled=1;
+CREATE TABLE IF NOT EXISTS ledger_review(
+ entry TEXT PRIMARY KEY REFERENCES ledger(id), maker INTEGER NOT NULL REFERENCES users(id),
+ checker INTEGER REFERENCES users(id), CHECK(maker<>checker)
+) STRICT;
+CREATE INDEX IF NOT EXISTS tickets_assignee ON tickets(technician,closed);
+CREATE INDEX IF NOT EXISTS customers_area ON customers(area);
+CREATE INDEX IF NOT EXISTS customers_owner ON customers(sales);
+
+CREATE TABLE IF NOT EXISTS mfa_steps(
+ uid INTEGER PRIMARY KEY REFERENCES users(id), step INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS checkout_makers(
+ orderId TEXT PRIMARY KEY, maker INTEGER NOT NULL REFERENCES users(id)
+) STRICT;

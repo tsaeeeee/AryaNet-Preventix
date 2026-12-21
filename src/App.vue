@@ -23,6 +23,8 @@ import Overview from './Overview.vue'
 import Editor from './Editor.vue'
 import Records from './Records.vue'
 const theme = useTheme()
+const staffMfa = ref(false),
+  otp = ref('')
 const db = ref(null),
   page = ref(''),
   editor = ref(null),
@@ -36,13 +38,7 @@ const toast = ref(''),
   compact = ref(false),
   dark = ref(localStorage.getItem('night') === 'true')
 const links = computed(() =>
-  db.value
-    ? pages.filter(
-        (item) =>
-          item[3].includes(db.value.me.role) &&
-          !(db.value.me.role === 'Teknisi' && item[0] === 'Pelanggan'),
-      )
-    : [],
+  db.value ? pages.filter((item) => item[3].includes(db.value.me.role)) : [],
 )
 const current = computed(
   () => links.value.find((item) => item[0] === page.value) || links.value[0],
@@ -69,9 +65,13 @@ async function reload(period = db.value?.period, quiet = false) {
   if (!quiet) busy.value = true
   error.value = ''
   try {
+    const previous = db.value?.me.id
     db.value = await api('state' + (period ? '?period=' + period : ''))
-    if (!page.value)
-      go(db.value.me.role === 'Teknisi' ? 'Tiket' : links.value[0][0])
+    if (
+      previous !== db.value.me.id ||
+      !links.value.some((x) => x[0] === page.value)
+    )
+      go(links.value[0][0])
   } catch (e) {
     if (e.code === 401) {
       db.value = null
@@ -92,10 +92,16 @@ async function login() {
   error.value = ''
   busy.value = true
   try {
-    await api('login', { email: email.value.trim(), password: password.value })
+    await api('login', {
+      email: email.value.trim(),
+      password: password.value,
+      otp: otp.value,
+    })
     password.value = ''
+    otp.value = ''
     await reload()
   } catch (e) {
+    otp.value = ''
     error.value = e.message
   } finally {
     busy.value = false
@@ -110,6 +116,7 @@ async function logout() {
       return
     }
   }
+  editor.value = null
   page.value = ''
   db.value = null
   password.value = ''
@@ -120,6 +127,13 @@ async function logout() {
   document.title = 'AryaNet Preventix'
 }
 function open(kind, item) {
+  if (
+    db.value.readOnly &&
+    ['toggle', 'retire', 'payout', 'payment', 'followup', 'simulate'].includes(
+      kind,
+    )
+  )
+    return
   editor.value = { kind, item }
 }
 async function saved(result, k) {
@@ -146,6 +160,13 @@ async function saved(result, k) {
 }
 let automatic
 onMounted(() => {
+  api('auth-info')
+    .then((info) => {
+      staffMfa.value = info.staffMfa
+    })
+    .catch(() => {
+      staffMfa.value = true
+    })
   reload(undefined, true)
   automatic = setInterval(() => {
     if (
@@ -153,7 +174,7 @@ onMounted(() => {
       db.value &&
       !busy.value &&
       !editor.value &&
-      ['Monitor', 'Router', 'Tiket'].includes(page.value)
+      ['Monitor', 'Router', 'Tiket', 'Tugas', 'Gangguan'].includes(page.value)
     )
       reload()
   }, 60000)
@@ -211,7 +232,7 @@ onUnmounted(() => clearInterval(automatic))
           <img class="mobile" src="/mark.svg" width="46" alt="AryaNet" />
           <small>ARYANET PREVENTIX</small>
           <h1>Masuk ke Preventix</h1>
-          <p class="muted">Gunakan akun tim AryaNet.</p>
+          <p class="muted">Gunakan akun yang terdaftar di AryaNet.</p>
           <v-text-field
             v-model="email"
             type="email"
@@ -236,6 +257,17 @@ onUnmounted(() => clearInterval(automatic))
               <EyeOff v-if="shown" :size="17" /><Eye v-else :size="17" />
             </button>
           </div>
+          <v-text-field
+            v-if="staffMfa"
+            label="Kode autentikasi staf"
+            autocomplete="one-time-code"
+            inputmode="numeric"
+            maxlength="6"
+            v-model="otp"
+          />
+          <small v-if="staffMfa"
+            >Pelanggan dapat mengosongkan kolom kode.</small
+          >
           <p v-if="error" class="red" role="alert">{{ error }}</p>
           <v-btn type="submit" color="primary" block height="46" :loading="busy"
             >Masuk <ArrowRight :size="17"
@@ -270,7 +302,10 @@ onUnmounted(() => clearInterval(automatic))
             >
               <component :is="item[2]" :size="18" /><span>{{ item[1] }}</span
               ><em
-                v-if="item[0] === 'Tiket' && db.tickets.some((t) => !t.closed)"
+                v-if="
+                  ['Tiket', 'Tugas', 'Gangguan'].includes(item[0]) &&
+                  db.tickets.some((t) => !t.closed)
+                "
                 >{{ db.tickets.filter((t) => !t.closed).length }}</em
               >
             </button>
@@ -327,6 +362,10 @@ onUnmounted(() => clearInterval(automatic))
           </div>
         </div>
         <div class="page">
+          <p v-if="db.readOnly" class="note">
+            Pratinjau hanya baca · Perubahan data dan penagihan otomatis
+            dinonaktifkan.
+          </p>
           <div class="row space heading wrap">
             <h1>{{ current[1] }}</h1>
             <div class="row wrap">
@@ -357,7 +396,7 @@ onUnmounted(() => clearInterval(automatic))
                 </button>
               </div>
               <v-btn
-                v-if="current[5]"
+                v-if="current[5] && !db.readOnly"
                 color="primary"
                 :disabled="busy"
                 @click="open(current[6])"

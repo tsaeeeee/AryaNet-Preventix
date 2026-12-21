@@ -19,7 +19,16 @@ test('navigation for each role has valid rows, allowed pages and empty states', 
   const empty = Object.fromEntries(lists.map((k) => [k, []]))
   assert.equal(new Set(pages.map(([id]) => id)).size, pages.length)
   for (const [id, title, icon, roles, group, action, kind] of pages) {
-    assert.ok(Array.isArray(roles) && roles.includes('Admin'), title)
+    assert.ok(
+      Array.isArray(roles) &&
+        roles.length &&
+        roles.every((r) =>
+          ['Admin', 'Finance', 'Sales', 'Customer', 'Teknisi', 'NOCC'].includes(
+            r,
+          ),
+        ),
+      title,
+    )
     assert.ok(group && icon && !!action === !!kind)
     for (const role of roles)
       if (id !== 'Ringkasan') {

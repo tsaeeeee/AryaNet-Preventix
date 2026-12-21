@@ -14,7 +14,20 @@ const emit = defineEmits(['open'])
 const q = ref(''),
   status = ref(''),
   idx = ref(0)
-const data = computed(() => view(props.db, props.page))
+const data = computed(() => {
+  const table = view(props.db, props.page)
+  if (props.db.readOnly)
+    for (const row of table.rows) {
+      if (['toggle', 'retire'].includes(row.form)) {
+        row.form = null
+        row.action = null
+      } else if (row.form) {
+        if (row.form === 'payout') row.form = 'commission'
+        row.action = 'Detail'
+      }
+    }
+  return table
+})
 const states = computed(() => [
   ...new Set(data.value.rows.map((r) => r.status).filter(Boolean)),
 ])
@@ -106,6 +119,11 @@ function exportCsv() {
       <button
         class="outline row"
         style="margin-left: auto"
+        v-if="
+          !db.readOnly &&
+          db.me.role === 'Finance' &&
+          ['Kas', 'Tagihan'].includes(page)
+        "
         @click="exportCsv"
         :disabled="!filtered.length"
       >

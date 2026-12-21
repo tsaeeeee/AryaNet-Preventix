@@ -13,10 +13,23 @@ import {
   ShieldCheck,
   History,
 } from '@lucide/vue'
-const fin = ['Admin', 'Finance'],
-  ops = ['Admin', 'Teknisi'],
-  all = [...fin, 'Teknisi', 'Sales']
+const fin = ['Finance'],
+  ops = ['NOCC'],
+  all = [...fin, 'Sales']
 export const pages = [
+  ['Layanan', 'Layanan saya', RadioTower, ['Customer'], 'Pelanggan'],
+  ['Invoice', 'Tagihan saya', ReceiptText, ['Customer'], 'Pelanggan'],
+  [
+    'Gangguan',
+    'Tiket saya',
+    ClipboardList,
+    ['Customer'],
+    'Pelanggan',
+    'Lapor gangguan',
+    'complaint',
+  ],
+  ['Tugas', 'Tugas saya', ClipboardList, ['Teknisi'], 'Lapangan'],
+
   [
     'Ringkasan',
     'Ringkasan',
@@ -74,8 +87,25 @@ export const pages = [
     'Pelanggan baru',
     'customer',
   ],
-  ['Pesan', 'Notifikasi', MessagesSquare, [...fin, 'Teknisi'], 'Sistem'],
-  ['Akun', 'Akun tim', ShieldCheck, ['Admin'], 'Sistem', 'Tambah akun', 'user'],
+  ['Pesan', 'Notifikasi', MessagesSquare, [...fin, ...ops], 'Sistem'],
+  [
+    'Akun',
+    'Akun pengguna',
+    ShieldCheck,
+    ['Admin'],
+    'Sistem',
+    'Tambah akun',
+    'user',
+  ],
+  [
+    'Paket',
+    'Katalog paket',
+    ReceiptText,
+    ['Admin'],
+    'Sistem',
+    'Tambah paket',
+    'plan',
+  ],
   ['Log', 'Riwayat aktivitas', History, ['Admin'], 'Sistem'],
 ]
 export function view(db, page) {
@@ -110,13 +140,94 @@ export function view(db, page) {
   })
   const active = customers.filter((c) => c.state === 'Aktif')
   switch (page) {
+    case 'Layanan':
+      return table(
+        ['Nomor layanan', 'Pelanggan', 'Paket', 'Tarif bulanan', 'Status'],
+        customers.map((c) =>
+          row(c, [c.id, c.name, c.plan, rp(c.price), c.state], c.state),
+        ),
+        [
+          [
+            'Tagihan belum lunas',
+            rp(
+              sum(
+                invoices.filter((i) => !i.payment),
+                'price',
+              ),
+            ),
+          ],
+          ['Tiket terbuka', tickets.filter((t) => !t.closed).length],
+        ],
+        'Buka Tagihan saya untuk melihat riwayat pembayaran atau Tiket saya untuk melaporkan gangguan.',
+      )
+    case 'Gangguan':
+      return table(
+        ['Nomor tiket', 'Jenis', 'Dibuka', 'Status', 'Selesai'],
+        tickets.map((t) =>
+          row(
+            t,
+            [
+              t.id,
+              { PSB: 'Pemasangan', GGN: 'Gangguan', MTC: 'Pemeliharaan' }[
+                t.kind
+              ],
+              fmt(t.created, true),
+              t.status,
+              fmt(t.closed, true),
+            ],
+            t.status,
+          ),
+        ),
+      )
+    case 'Invoice':
+      return table(
+        ['Tagihan', 'Periode', 'Jatuh tempo', 'Total', 'Status'],
+        invoices.map((i) =>
+          row(
+            i,
+            [i.id, i.period, fmt(i.due), rp(i.price), i.status],
+            i.status,
+            'invoice',
+            'Detail',
+          ),
+        ),
+      )
+    case 'Paket':
+      return table(
+        ['Paket', 'Tarif bulanan', 'Status'],
+        (db.plans || []).map((p) =>
+          row(
+            p,
+            [p.name, rp(p.price), p.enabled ? 'Aktif' : 'Nonaktif'],
+            p.enabled ? 'Aktif' : 'Nonaktif',
+            p.enabled ? 'retire' : null,
+            p.enabled ? 'Nonaktifkan' : '',
+          ),
+        ),
+        [],
+        'Paket aktif dapat dipilih Sales. Perubahan katalog tidak mengubah langganan yang sudah berjalan.',
+      )
     case 'Pelanggan':
       return table(
-        ['Nama pelanggan', 'PPPoE', 'Area', 'Paket', 'Tarif / bulan', 'Status'],
+        [
+          'Nama pelanggan',
+          ...(db.me.role === 'Sales' ? [] : ['PPPoE']),
+          'Area',
+          'Paket',
+          'Tarif / bulan',
+          'Status',
+        ],
         customers.map((c) =>
           row(
             c,
-            [[c.name, c.id], c.pppoe, c.area, c.plan, rp(c.price), c.state],
+            [
+              [c.name, c.id],
+              ...(db.me.role === 'Sales' ? [] : [c.pppoe]),
+              c.area,
+              c.plan,
+              rp(c.price),
+              c.state,
+            ],
             c.state,
             'customer',
             fin.includes(db.me.role) ? 'Kelola' : 'Detail',
@@ -212,6 +323,7 @@ export function view(db, page) {
         ],
         'Kas berdasarkan tanggal transaksi. Filter nama petugas untuk memeriksa setoran tunai.',
       )
+    case 'Tugas':
     case 'Tiket':
       return table(
         ['Tiket', 'Pelanggan', 'Prioritas', 'Pelaksana', 'Status'],
@@ -363,7 +475,9 @@ export function view(db, page) {
             state = s?.payout
               ? 'Dibayar'
               : s
-                ? 'Siap bayar'
+                ? s.reconciled
+                  ? 'Siap bayar'
+                  : 'Menunggu rekonsiliasi'
                 : c.commission
                   ? 'Menunggu'
                   : 'Tanpa komisi'
@@ -377,10 +491,12 @@ export function view(db, page) {
               state,
             ],
             state,
-            s && !s.payout && fin.includes(db.me.role)
+            s?.reconciled && !s.payout && fin.includes(db.me.role)
               ? 'payout'
               : 'commission',
-            s && !s.payout && fin.includes(db.me.role) ? 'Bayar' : 'Detail',
+            s?.reconciled && !s.payout && fin.includes(db.me.role)
+              ? 'Bayar'
+              : 'Detail',
           )
         })
       return table(
@@ -388,10 +504,13 @@ export function view(db, page) {
         rows,
         [
           ['Registrasi', rows.length],
-          ['Siap bayar', rp(sum(sales.filter((s) => !s.payout)))],
+          [
+            'Siap bayar',
+            rp(sum(sales.filter((s) => s.reconciled && !s.payout))),
+          ],
           ['Dibayarkan', rp(sum(sales.filter((s) => s.payout)))],
         ],
-        'Komisi nominal tetap satu kali setelah pembayaran pertama. Atur nilai per pelanggan sebelum pelunasan.',
+        'Komisi bisa dicairkan setelah petugas kedua memeriksa penerimaan pertama.',
       )
     }
     case 'Pesan':
@@ -422,7 +541,15 @@ export function view(db, page) {
         users.map((u) =>
           row(
             u,
-            [u.name, u.email, u.role, u.enabled ? 'Aktif' : 'Nonaktif'],
+            [
+              u.name,
+              u.email,
+              [
+                u.role,
+                u.customerRef || [u.area, u.site].filter(Boolean).join(' · '),
+              ],
+              u.enabled ? 'Aktif' : 'Nonaktif',
+            ],
             u.enabled ? 'Aktif' : 'Nonaktif',
             u.id !== db.me.id ? 'toggle' : null,
             u.id === db.me.id ? 'Anda' : u.enabled ? 'Nonaktifkan' : 'Aktifkan',

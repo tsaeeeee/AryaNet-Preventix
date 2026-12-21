@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { randomUUID } from 'node:crypto'
 import { check, byId, audit, localDate } from './core.js'
+import { actor, recorded } from './access.js'
 import { settle } from './billing.js'
 
 // Only the test merchant and sandbox hosts are accepted. No customer PII is transmitted.
@@ -20,7 +21,7 @@ async function request(key, url, body) {
   check(r.ok, 'Permintaan ke sandbox gagal. Periksa status pesanan.', 502)
   return r.json()
 }
-export async function checkout(db, actor, id, key, send = request) {
+export async function checkout(db, user, id, key, send = request) {
   const { orderId, url, price } = db.tx(() => {
     const i = byId(db, 'invoices', id)
     check(
@@ -37,7 +38,12 @@ export async function checkout(db, actor, id, key, send = request) {
       id,
       orderId,
     )
-    audit(db, actor, 'Buat pesanan sandbox', id)
+    db.run(
+      'INSERT INTO checkout_makers(orderId,maker) VALUES(?,?)',
+      orderId,
+      user.id,
+    )
+    audit(db, actor(user), 'Buat pesanan sandbox', id)
     return { orderId, price: i.price }
   })
   if (url) return { url }
@@ -108,7 +114,15 @@ export async function refresh(db, id, key, send = request) {
         'Tanggal gateway tidak valid',
         422,
       )
-      settle(db, 'Midtrans Sandbox', {
+      const initiator = check(
+        db.one(
+          'SELECT maker AS id FROM checkout_makers WHERE orderId=?',
+          o.orderId,
+        ),
+        'Pencatat sandbox tidak tersedia',
+        409,
+      )
+      const receipt = settle(db, 'Midtrans Sandbox', {
         invoice: id,
         date,
         amount: i.price,
@@ -116,6 +130,7 @@ export async function refresh(db, id, key, send = request) {
         account: 'Midtrans',
         reference: 'MID-' + r.transaction_id,
       })
+      recorded(db, initiator, receipt)
       db.run("UPDATE checkout SET status='paid' WHERE orderId=?", o.orderId)
       return { status: 'paid' }
     }

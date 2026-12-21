@@ -35,14 +35,32 @@ const subscriber = z.object({
   state: z.enum(['Aktif', 'Pemasangan', 'Suspend', 'Nonaktif']),
 })
 export function saveCustomer(db, user, input, id = null, day = localDate()) {
+  check(
+    user.role === 'Finance' || (user.role === 'Sales' && !id),
+    'Akses terbatas',
+    403,
+  )
   const old = id ? byId(db, 'customers', id) : null
-  const c = subscriber.parse(input)
   if (user.role === 'Sales') {
-    check(!old, 'Akses terbatas', 403)
-    c.sales = user.id
-    c.commission = 0
-    c.state = 'Pemasangan'
+    const plan = check(
+      db.one(
+        'SELECT name,price FROM plans WHERE id=? AND enabled=1',
+        z.number().int().positive().parse(input.planId),
+      ),
+      'Paket tidak aktif',
+      422,
+    )
+    input = {
+      ...input,
+      plan: plan.name,
+      price: plan.price,
+      pppoe: '',
+      sales: user.id,
+      commission: 0,
+      state: 'Pemasangan',
+    }
   }
+  const c = subscriber.parse(input)
   if (c.sales)
     check(
       db.one(
@@ -214,10 +232,14 @@ export function report(db, actor, input, ticket = null) {
   return { id }
 }
 export function updateTicket(db, user, id, input) {
+  check(['NOCC', 'Teknisi'].includes(user.role), 'Akses terbatas', 403)
   const t = byId(db, 'tickets', id)
+  const c = byId(db, 'customers', t.customer)
+  if (user.role === 'NOCC')
+    check(c.area === user.area, 'Tiket di luar penugasan', 403)
   const p = z
     .object({
-      status: z.enum(['Diproses', 'Menunggu', 'Selesai']),
+      status: z.enum(['Diproses', 'Menunggu', 'Verifikasi', 'Selesai']),
       technician: z.number().int().positive(),
       revision: z.number().int(),
       cause: optionalText,
@@ -230,20 +252,37 @@ export function updateTicket(db, user, id, input) {
     409,
   )
   const tech = byId(db, 'users', p.technician)
-  check(
-    tech.enabled && ['Teknisi', 'Admin'].includes(tech.role),
-    'Pelaksana tidak valid',
-    422,
-  )
+  check(tech.enabled && tech.role === 'Teknisi', 'Pelaksana tidak valid', 422)
   if (user.role === 'Teknisi')
     check(
-      tech.id === user.id && (!t.technician || t.technician === user.id),
+      tech.id === user.id &&
+        t.technician === user.id &&
+        t.status !== 'Verifikasi',
       'Tiket milik teknisi lain',
       403,
     )
-  const done = p.status === 'Selesai',
-    c = byId(db, 'customers', t.customer)
+  const done = p.status === 'Selesai'
+  if (p.status === 'Verifikasi') {
+    check(
+      user.role === 'Teknisi' && p.resolution && (t.kind !== 'GGN' || p.cause),
+      'Lengkapi laporan teknisi',
+      422,
+    )
+  }
+  if (user.role === 'NOCC' && !done) {
+    p.cause = t.technician === tech.id ? t.cause || '' : ''
+    p.resolution = t.technician === tech.id ? t.resolution || '' : ''
+  }
   if (done) {
+    check(
+      user.role === 'NOCC' &&
+        t.status === 'Verifikasi' &&
+        t.technician === tech.id,
+      'Perlu verifikasi NOCC atas laporan teknisi',
+      403,
+    )
+    p.cause = t.cause
+    p.resolution = t.resolution
     check(
       p.resolution && (t.kind !== 'GGN' || p.cause),
       'Lengkapi penyebab dan tindakan',
@@ -261,7 +300,7 @@ export function updateTicket(db, user, id, input) {
     }
     report(
       db,
-      user.name,
+      tech.name + ' (#' + tech.id + ')',
       {
         customer: c.id,
         category: t.kind,

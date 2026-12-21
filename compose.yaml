@@ -5,9 +5,11 @@ services:
     ports:
       - "127.0.0.1:18092:8080"
     environment:
+      PREVENTIX_MODE: ${PREVENTIX_MODE:-preview}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       LOCAL_HTTP: ${LOCAL_HTTP:-1}
+      STAFF_TOTP_FILE: ${STAFF_TOTP_FILE:-}
       MONITOR_TOKEN: ${MONITOR_TOKEN:-}
       ZABBIX_URL: ${ZABBIX_URL:-}
       ZABBIX_TOKEN: ${ZABBIX_TOKEN:-}
@@ -15,6 +17,10 @@ services:
     volumes:
       - preventix-data:/app/data
     init: true
+    read_only: true
+    cap_drop: [ALL]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
     security_opt:
       - no-new-privileges:true
 volumes:

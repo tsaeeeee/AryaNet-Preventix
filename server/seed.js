@@ -23,7 +23,14 @@ export async function seed(db) {
       password: role === 'Admin' ? password : randomBytes(32).toString('hex'),
     })
   console.log('Demo lokal dengan data sintetis • admin@demo.test • ' + password)
-  const u = db.one('SELECT * FROM users WHERE id=1')
+  for (const [plan, price] of [
+    ['Rumah 20 Mbps', 125000],
+    ['Rumah 35 Mbps', 175000],
+    ['Rumah 50 Mbps', 250000],
+    ['Bisnis 100 Mbps', 350000],
+  ])
+    db.run('INSERT INTO plans(name,price) VALUES(?,?)', plan, price)
+  const fin = db.one('SELECT * FROM users WHERE id=4')
   const first = localDate().slice(0, 8),
     day = +localDate().slice(8),
     at = (d) => first + String(d).padStart(2, '0')
@@ -59,7 +66,7 @@ export async function seed(db) {
         price = [125000, 175000, 250000, 350000][i % 4]
       const { id, invoice } = saveCustomer(
         db,
-        u,
+        fin,
         {
           name,
           phone: '080000000' + String(i).padStart(2, '0'),
@@ -79,7 +86,7 @@ export async function seed(db) {
       if (!invoice) continue
       if (i % 4 !== 0 && i % 11 !== 0) {
         const via = ['Cash', 'BCA', 'BCA QRIS', 'Mandiri', 'BCA'][i % 5]
-        manualPay(db, u.name, {
+        manualPay(db, fin.name, {
           invoice,
           via,
           date: at(1 + (Math.floor(Math.abs(Math.sin(i * 1.41)) * 107) % day)),
@@ -106,14 +113,19 @@ export async function seed(db) {
         lastInform: new Date(Date.now() - 60000 * (i % 23)).toISOString(),
       })
       if (offline) {
-        const t = createTicket(db, u.name, {
+        const ops = {
+          name: 'NOCC demo',
+          role: 'NOCC',
+          area: db.one('SELECT area FROM customers WHERE id=?', id).area,
+        }
+        const t = createTicket(db, ops.name, {
           customer: id,
           kind: 'GGN',
           title: 'Koneksi terputus',
           priority: i % 4 ? 'Tinggi' : 'Normal',
         })
         if (i % 4)
-          updateTicket(db, u, t.id, {
+          updateTicket(db, ops, t.id, {
             technician: 3,
             status: 'Diproses',
             revision: 1,
@@ -125,7 +137,7 @@ export async function seed(db) {
       [2, 'Material instalasi', 765000],
       [3, 'Transport teknisi', 430000],
     ])
-      cashEntry(db, u.name, {
+      cashEntry(db, fin.name, {
         category,
         amount,
         date: at(Math.max(1, day - n * 3)),
@@ -134,5 +146,6 @@ export async function seed(db) {
         account: 'Operasional',
         reference: 'OUT-' + n,
       })
+    db.run('INSERT INTO ledger_review(entry,maker) SELECT id,4 FROM ledger')
   })
 }

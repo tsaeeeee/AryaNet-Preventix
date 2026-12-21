@@ -4,10 +4,22 @@ import { createApp } from './app.js'
 import { cycle } from './billing.js'
 import { refresh } from './sandbox.js'
 import { parseConfig, routerCache } from './zabbix.js'
+import { staffKeys } from './mfa.js'
 import { seed } from './seed.js'
 
 export async function start(demo = false) {
+  const mode = demo ? 'demo' : (process.env.PREVENTIX_MODE ?? 'preview')
+  if (!demo && !['preview', 'uat'].includes(mode))
+    throw Error('PREVENTIX_MODE harus preview atau uat')
+  const readOnly = mode === 'preview'
   const host = demo ? '127.0.0.1' : process.env.HOST || '127.0.0.1'
+  const secure =
+    !demo &&
+    (process.env.LOCAL_HTTP === '0' ||
+      (host !== '127.0.0.1' && process.env.LOCAL_HTTP !== '1'))
+  const keys = demo ? null : staffKeys(process.env.STAFF_TOTP_FILE)
+  if (secure && !keys)
+    throw Error('Set STAFF_TOTP_FILE sebelum mengaktifkan akses bersama')
   const port = Number(process.env.PORT || 8080)
   const key = demo ? process.env.MIDTRANS_SANDBOX_KEY || '' : ''
   if (key && !key.startsWith('SB-Mid-server-'))
@@ -20,6 +32,8 @@ export async function start(demo = false) {
       throw Error(
         'Set ADMIN_EMAIL dan ADMIN_PASSWORD (minimal 12 karakter) saat pertama kali menjalankan aplikasi.',
       )
+    if (keys && !keys.has(process.env.ADMIN_EMAIL.toLowerCase()))
+      throw Error('Daftarkan MFA admin awal')
     await addUser(db, {
       name: 'Administrator',
       role: 'Admin',
@@ -27,12 +41,23 @@ export async function start(demo = false) {
       password: process.env.ADMIN_PASSWORD,
     })
   }
+  // Never carry sessions over a restart, restore, key rotation or mode change.
+  if (
+    keys &&
+    !db
+      .all("SELECT email FROM users WHERE enabled=1 AND role='Admin'")
+      .some((row) => keys.has(row.email.toLowerCase()))
+  )
+    throw Error('Tidak ada admin aktif dengan MFA')
+  db.run('DELETE FROM sessions')
   const zabbix = routerCache(demo, demo ? null : parseConfig(process.env))
   const app = createApp(db, {
     routers: zabbix.rows,
+    readOnly,
     demo,
     key,
-    secure: !demo && process.env.LOCAL_HTTP !== '1' && host !== '127.0.0.1',
+    secure,
+    keys,
     monitorToken: process.env.MONITOR_TOKEN,
   })
   let billed = ''
@@ -40,7 +65,7 @@ export async function start(demo = false) {
   async function tick() {
     void zabbix.poll()
     const day = localDate()
-    if (day !== billed) {
+    if (!readOnly && day !== billed) {
       db.tx(() => cycle(db, day))
       billed = day
     }
@@ -67,7 +92,9 @@ export async function start(demo = false) {
     60000,
   )
   const server = app.listen(port, host, () =>
-    console.log('AryaNet Preventix • http://' + host + ':' + port),
+    console.log(
+      'AryaNet Preventix • ' + mode + ' • http://' + host + ':' + port,
+    ),
   )
   const stop = () => {
     clearInterval(timer)

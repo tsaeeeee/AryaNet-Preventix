@@ -16,29 +16,44 @@ Buka [Preventix lokal](http://127.0.0.1:8080). Masuk dengan `admin@demo.test` da
 
 Untuk mengembangkan UI, biarkan backend demo berjalan dan jalankan `npm run dev` pada terminal kedua. Vite meneruskan `/api` ke backend lokal pada port 8080. Build menggunakan Vue, Vuetify, ikon Lucide, dan font lokal Plus Jakarta Sans. Aplikasi tidak memuat aset dari CDN.
 
-## Skenario uji cepat
+## Hak akses dan skenario uji
 
-1. Di **Pelanggan**, tambahkan pelanggan aktif. Periksa nomor ARY, nominal, paket, dan jatuh tempo di **Tagihan**. Jalankan penerbitan bulan ini lagi dan pastikan tidak ada duplikat.
-2. Pada detail tagihan, pilih **Tindak lanjut** lalu **Janji**. Periksa bahwa arus kas tetap. Cetak tagihan, jalankan simulasi atau catat pembayaran penuh dengan nomor bukti unik. Pastikan satu penerimaan, satu status lunas, dan draf tanda terima muncul.
-3. Di **Arus kas**, filter petugas atau metode. Periksa jumlah hasil filter, unduh CSV, dan tandai transaksi cocok setelah membandingkan dengan bukti. Tambahkan beban operasional dan cek perubahan kas bersih.
-4. Tambahkan pelanggan berstatus **Pemasangan** dengan sales dan nominal komisi. Buka **Tiket teknis**, cari PSB-nya, pilih pelaksana dan selesaikan dengan laporan tindakan. Periksa aktivasi, tagihan awal, dan laporan. Setelah lunas, buka **Sales & komisi** dan catat pembayaran komisi. Satu pencairan menghasilkan satu kas keluar.
-5. Di **Monitoring**, bandingkan status sesi, uptime perangkat, daya optik, dan waktu sampel. Di **Perangkat jaringan**, lihat data router sintetis. Pada tiket GGN, lengkapi penyebab dan tindakan sebelum ditutup. Periksa draf di **Notifikasi**.
-6. Coba peran berbeda lewat **Akun tim**. Admin dapat membuat akun uji, menonaktifkannya dan memutus sesinya. Sales hanya melihat pelanggannya sendiri dan mendaftarkan pemasangan. Finance mengelola billing dan kas. Teknisi mengelola tiket, sampel, dan laporan. Admin dapat mengakses seluruh modul.
+Server memilih data dan memeriksa setiap tindakan sesuai akun. Admin awal digunakan untuk menyiapkan akun uji lain. Gunakan satu identitas per orang dan dua petugas Finance yang berbeda.
+
+| Peran | Akses uji |
+|---|---|
+| Admin | Buat akun, tautkan Customer, cabut sesi, nonaktifkan akun, kelola katalog paket dan baca riwayat aktivitas. Untuk penautan, Admin melihat ID, nama dan area pelanggan. |
+| Sales | Lihat pelanggan dan komisi sendiri. Registrasi selalu berstatus Pemasangan. Harga mengikuti katalog aktif di server dan komisi awal nol. |
+| Finance | Kelola pelanggan, tarif, tagihan, kas, tindak lanjut, komisi dan draf keuangan. Pemeriksa harus memakai ID berbeda dari pencatat. |
+| NOCC | Kelola tiket, sampel, laporan dan draf teknis di satu area. Router hanya tersedia jika site ditetapkan. Pilih teknisi aktif untuk penugasan. |
+| Teknisi | Buka tugas aktif yang ditugaskan kepadanya dan kirim laporan. Akses ke tiket berakhir saat ditutup atau dialihkan. |
+| Customer | Lihat layanan, tagihan dan status tiket dari satu ID pelanggan yang ditautkan. Buat laporan gangguan sendiri. Hanya untuk akun uji internal. |
+
+1. Masuk sebagai Admin. Di **Akun pengguna**, buat Sales, dua Finance, Teknisi dan NOCC dengan area `Area Uji`. Di **Katalog paket**, tambahkan paket atau gunakan salah satu dari empat paket demo. Ganti akun dengan tombol Keluar.
+2. Sales mendaftarkan pemasangan di `Area Uji`. Finance memeriksa tarif dan menetapkan komisi sebelum pembayaran pertama. Pastikan teknisi tanpa tugas belum melihat pelanggan.
+3. NOCC membuka PSB di **Tiket teknis** dan memilih teknisi. Nama area dan site harus cocok persis. Teknisi melaporkan tindakan dengan status **Verifikasi**. NOCC meninjau laporan dan menyelesaikan tiket. Periksa satu aktivasi, satu tagihan awal dan satu laporan.
+4. Finance mencatat pembayaran penuh dengan bukti unik. Pastikan akun yang sama tidak bisa menandai transaksi cocok. Finance kedua membandingkan bukti di **Arus kas** dan memilih **Tandai cocok**. Periksa bahwa pencairan komisi baru terbuka setelah itu. Cocokkan kas bersih dengan penerimaan dikurangi komisi.
+5. Admin memeriksa identitas dan ID layanan sebelum menautkan akun Customer uji. Masuk sebagai Customer, cek tagihan dan pilih **Tiket saya** untuk melaporkan gangguan. Pastikan tidak terlihat kontak pelanggan lain, catatan internal atau kendali kas.
+6. Cabut sesi dari akun Admin dan periksa bahwa akun terkait harus masuk ulang. Jalankan `npm test` untuk pemeriksaan otomatis termasuk batas area, pengalihan tugas, pembayaran ganda, MFA, migrasi dan pratinjau.
 
 ## Aturan sementara untuk ditinjau AryaNet
 
 | Bagian | Perilaku saat ini |
 |---|---|
 | Billing | Satu paket per pelanggan dan satu invoice per bulan, rupiah bulat, tarif penuh sejak aktivasi. Jatuh tempo mengikuti tanggal pelanggan, dibatasi akhir bulan dan paling awal tanggal aktivasi. |
-| Jadwal | Zona Asia/Jakarta. Proses memeriksa pergantian hari setiap menit serta saat startup. Hanya bulan berjalan diterbitkan otomatis. Jika server mati sebulan penuh, riwayat yang terlewat perlu direkonsiliasi. |
+| Jadwal | Zona Asia/Jakarta. Dalam demo dan UAT, proses memeriksa pergantian hari setiap menit serta saat startup. Hanya bulan berjalan diterbitkan otomatis. Jika server mati sebulan penuh, riwayat yang terlewat perlu direkonsiliasi. |
 | Penagihan | Draf awal saat terbit, pengingat H−3, H, H+3 untuk tagihan terbuka pelanggan aktif. Janji bayar mengganti tanggal acuan pengingat. Carryover adalah label tindak lanjut pada tagihan asal. |
 | Keuangan | Pembayaran manual penuh dengan bukti yang diperiksa petugas. Belum ada cicilan, pembatalan, retur, pajak, atau prorata. Jangan masukkan pembayaran invoice lewat kas umum. Rekonsiliasi masih berupa pemeriksaan manual. |
 | Spreadsheet | Kolom awal CSV kas mengikuti NAME, VIA, A/N, DATE, AMOUNT, AREA. Petugas tunai ada di A/N. Pengeluaran bernilai negatif. Penyesuaian historis dan rumus khusus belum dimigrasikan. Tidak ada sinkronisasi dua arah. |
-| Komisi | Nilai tetap, sekali per pelanggan, setelah pelunasan pertama. Default nol. Finance atau Admin menetapkan nominal dan sales sebelum pelunasan pertama. |
+| Komisi | Nilai tetap, sekali per pelanggan, setelah pelunasan pertama. Default nol. Finance menetapkan nominal dan sales sebelum pelunasan pertama. Pencairan memerlukan rekonsiliasi penerimaan dengan ID pemeriksa. |
 | Tiket | Satu tiket terbuka per jenis per pelanggan. PSB dari registrasi, GGN dari operator atau observasi, MTC untuk pemeliharaan. Status akhir perlu konfirmasi manusia. |
 | Notifikasi | Draf tersimpan di database dan bisa disalin. Draf teknis membatasi data pelanggan. Belum ada permintaan kirim ke BalesOtomatis atau WhatsApp. |
 
 ## Menjalankan data persisten untuk pengujian internal
+
+**Default persisten adalah `PREVENTIX_MODE=preview`.** Pratinjau memblokir perubahan data bisnis, pembuatan akun berikutnya, input kolektor dan penjadwal tagihan. Inisialisasi database, migrasi, pembuatan Admin pertama, login, logout, audit autentikasi dan pencatatan OTP tetap menulis ke disk. Zabbix tetap bisa membaca jika dikonfigurasi. Kosongkan konfigurasi integrasi untuk uji lokal terisolasi.
+
+Untuk menjalankan skenario di atas pada database sintetis persisten, aktifkan `PREVENTIX_MODE=uat` secara eksplisit saat memulai aplikasi. Pilihan ini juga menyalakan siklus tagihan bulan ini. Kembali ke `preview` dengan memulai ulang. Semua sesi dicabut setiap restart. `npm run demo` tetap memakai database sementara terpisah.
 
 Backend Express menggunakan SQLite dengan WAL. Jalankan satu instans dengan disk lokal persisten. Untuk uji lokal setelah build, isi akun admin pertama melalui variabel lingkungan. Contoh Bash berikut membaca kata sandi tanpa menampilkannya di layar.
 
@@ -52,7 +67,31 @@ unset ADMIN_EMAIL ADMIN_PASSWORD
 
 Pada startup berikutnya cukup jalankan `npm start`. Database berada di `data/preventix.sqlite`. Untuk opsi Docker Compose, salin `.env.example` ke `.env`, isi kredensial bootstrap, lalu jalankan `docker compose up -d --build`. Alamat lokal Compose adalah [127.0.0.1 port 18092](http://127.0.0.1:18092). Datanya berada di volume `preventix-data`, terpisah dari instalasi Node lokal. Hapus nilai bootstrap dari lingkungan setelah inisialisasi dan buat ulang container tanpa menghapus volume. Hindari `docker compose down -v` bila data dibutuhkan.
 
-Mode HTTP lokal hanya untuk loopback. Sebelum akses bersama, gunakan TLS pada reverse proxy, set `LOCAL_HTTP=0` pada Compose, batasi jaringan dan uji konfigurasi cookie. Simpan rahasia di luar Git. Untuk backup offline hentikan proses secara tertib, salin direktori data lengkap termasuk file pendamping SQLite, lalu uji restore pada host terisolasi. Backup berisi data pribadi dan sesi sehingga akses harus dibatasi.
+### Login staf dan akses bersama
+
+Batasi HTTP ke loopback. Untuk uji bersama, gunakan reverse proxy HTTPS di jaringan internal terbatas, pertahankan port Compose di loopback, set `LOCAL_HTTP=0` dan sediakan `STAFF_TOTP_FILE`. Periksa cookie Secure dan pembatasan percobaan login di proxy. Jangan buka portal ini ke internet. Jangan meneruskan port HTTP lokal secara langsung.
+
+Operator menyiapkan satu kunci acak unik 20 byte per akun staf melalui pengelola rahasia, termasuk Admin awal. Masukkan ke aplikasi autentikator melalui kanal privat sebagai TOTP SHA-1 enam digit dengan interval 30 detik. Sinkronkan jam server dan perangkat. Bentuk berkas JSON berikut menggunakan teks pengganti yang sengaja tidak valid.
+
+```json
+[{"email":"admin@example.test","secret":"<32 karakter Base32 dari A-Z dan 2-7>"}]
+```
+
+Simpan berkas di luar repositori pada path absolut dengan izin 0400 atau 0600. Pemilik harus dapat dibaca proses Node (UID 1000 pada image ini). Jangan masukkan isi rahasia ke Git, log, atau variabel Vite. Untuk Node langsung arahkan `STAFF_TOTP_FILE` ke berkas itu. Untuk Compose, isi `PREVENTIX_MFA_SOURCE` dengan path absolut di host dan gunakan kedua berkas saat membuat ulang container.
+
+```sh
+docker compose -f compose.yaml -f compose.mfa.yaml up -d --build
+```
+
+Saat menambah atau merotasi kunci, perbarui berkas dan buat ulang container dengan opsi `--force-recreate` sebelum menambahkan akun staf. Verifikasi setidaknya satu Admin aktif memiliki kunci. Staf tanpa kunci yang cocok tidak dapat masuk saat MFA aktif. Customer uji memakai kata sandi saja. Aktivasi dan pemulihan akun pelanggan mandiri belum tersedia.
+
+### Upgrade dan pemulihan
+
+Hentikan aplikasi secara tertib dan salin seluruh direktori data termasuk file pendamping SQLite ke penyimpanan terbatas. Validasi pemulihan salinan pada host terisolasi sebelum upgrade. Startup pertama memigrasikan tabel akun versi lama dan mempertahankan ID. Siapkan akun NOCC sesuai area, katalog aktif dan dua akun Finance. Transaksi lama tanpa ID pencatat tetap terkunci untuk rekonsiliasi. Tanggal rekonsiliasi lama tanpa ID pemeriksa juga tidak dapat membuka pencairan komisi. Jangan menebak identitas dari nama petugas.
+
+Cocokkan jumlah pelanggan, tagihan, pembayaran, komisi dan saldo kas per periode. Jika ada selisih, hentikan pengujian dan pulihkan salinan lengkap ke lokasi terpisah dengan versi aplikasi sebelumnya. Jangan jalankan versi lama atas database yang sudah dimigrasikan.
+
+**Transisi Beatcom belum aktif.** Jangan mendaftarkan pelanggan lama sebagai pelanggan aktif baru. Alur tersebut menerbitkan tagihan awal dan tidak mengenali pembayaran di Beatcom. Gunakan Beatcom sebagai acuan sampai impor riwayat dan pencocokan satu siklus selesai.
 
 ## Integrasi opsional
 
@@ -66,7 +105,7 @@ Mode HTTP lokal hanya untuk loopback. Sebelum akses bersama, gunakan TLS pada re
 
 Konektor membaca hanya ID tersebut setiap 60 detik. Gunakan waktu terlama dari tiga item untuk menilai kesegaran. Data lebih dari 5 menit ditandai kedaluwarsa. Nilai yang hilang atau tidak didukung tidak diperlakukan sebagai nol.
 
-**Pelanggan.** Form sampel dapat dipakai langsung untuk pengujian. Untuk menerima data dari kolektor tepercaya, set `MONITOR_TOKEN` acak minimal 32 karakter di server persisten. Kirim `POST /api/monitor` dengan `Authorization: Bearer <token>`, `X-Preventix: 1` dan `Content-Type: application/json`. Contoh kontrak ini memerlukan ID pelanggan terdaftar dan timestamp sampel aktual.
+**Pelanggan.** Form sampel dapat dipakai langsung untuk pengujian. Untuk menerima data dari kolektor tepercaya di UAT, set `MONITOR_TOKEN` acak minimal 32 karakter di server persisten. Kirim `POST /api/monitor` dengan `Authorization: Bearer <token>`, `X-Preventix: 1` dan `Content-Type: application/json`. Contoh kontrak ini memerlukan ID pelanggan terdaftar dan timestamp sampel aktual.
 
 ```json
 {

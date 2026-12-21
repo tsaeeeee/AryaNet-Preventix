@@ -13,6 +13,8 @@ import {
   byId,
   audit,
   now,
+  line,
+  money,
 } from './core.js'
 import {
   cashEntry,
@@ -31,89 +33,22 @@ import {
 } from './operations.js'
 import { checkout, refresh } from './sandbox.js'
 
+import {
+  dashboard,
+  publicFields,
+  requireTicket,
+  requireArea,
+  requireCheckedReceipt,
+  actor,
+  recorded,
+  reconcile,
+} from './access.js'
+import { acceptCode } from './mfa.js'
+
 const digest = (v) => createHash('sha256').update(v).digest('hex')
-const finance = ['Admin', 'Finance'],
-  operations = ['Admin', 'Teknisi'],
+const finance = ['Finance'],
+  ops = ['NOCC'],
   admin = ['Admin']
-const publicFields = 'id,name,email,role,enabled'
-function dashboard(db, me, period) {
-  const owner = me.role === 'Sales'
-  const ops = operations.includes(me.role),
-    billing = finance.includes(me.role)
-  const mine = owner ? ' WHERE sales=?' : ''
-  const args = owner ? [me.id] : []
-  const users =
-    me.role === 'Admin'
-      ? db.all('SELECT ' + publicFields + ' FROM users ORDER BY name')
-      : db.all(
-          "SELECT id,name,role,enabled FROM users WHERE enabled=1 AND (role IN ('Teknisi','Admin','Sales') OR id=?)",
-          me.id,
-        )
-  const customers = db.all(
-    'SELECT * FROM customers' + mine + ' ORDER BY id DESC',
-    ...args,
-  )
-  if (!billing)
-    for (const c of customers) {
-      if (!owner) delete c.commission
-    }
-  return {
-    me,
-    period,
-    day: localDate(),
-    users,
-    customers,
-    invoices: billing
-      ? db.all(
-          `SELECT i.*, l.id AS payment,l.date AS paidOn,l.via,co.url,co.status AS checkout,
-   CASE WHEN l.id IS NOT NULL THEN 'Lunas' WHEN i.followup!='Outstanding' THEN i.followup WHEN i.due<? THEN 'Terlambat' ELSE 'Outstanding' END AS status
-   FROM invoices i LEFT JOIN ledger l ON l.invoice=i.id LEFT JOIN checkout co ON co.invoice=i.id WHERE i.period=? ORDER BY i.id DESC`,
-          localDate(),
-          period,
-        )
-      : [],
-    ledger: billing
-      ? db.all(
-          'SELECT l.*,i.customer,c.pppoe,c.area,c.name FROM ledger l LEFT JOIN invoices i ON i.id=l.invoice LEFT JOIN receipt_customers c ON c.receipt=l.id WHERE substr(l.date,1,7)=? ORDER BY l.date DESC,l.rowid DESC',
-          period,
-        )
-      : [],
-    tickets: ops
-      ? db.all(
-          'SELECT * FROM tickets ORDER BY closed IS NULL DESC,created DESC',
-        )
-      : [],
-    metrics: ops ? db.all('SELECT * FROM metrics') : [],
-    reports: ops
-      ? db.all(
-          "SELECT * FROM reports WHERE substr(datetime(date,'+7 hours'),1,7)=? ORDER BY date DESC",
-          period,
-        )
-      : [],
-    sales:
-      billing || owner
-        ? db.all(
-            'SELECT * FROM commissions' + mine + ' ORDER BY receipt DESC',
-            ...args,
-          )
-        : [],
-    notices: owner
-      ? []
-      : db.all(
-          'SELECT * FROM notices ' +
-            (me.role === 'Teknisi'
-              ? "WHERE target='Teknis'"
-              : me.role === 'Finance'
-                ? "WHERE target!='Teknis'"
-                : '') +
-            ' ORDER BY id DESC LIMIT 500',
-        ),
-    audit:
-      me.role === 'Admin'
-        ? db.all('SELECT * FROM audit ORDER BY id DESC LIMIT 500')
-        : [],
-  }
-}
 export function createApp(
   db,
   {
@@ -121,9 +56,13 @@ export function createApp(
     key = '',
     monitorToken = '',
     secure = true,
+    readOnly = false,
+    keys = null,
     routers = () => [],
   } = {},
 ) {
+  if (secure && !demo && !keys)
+    throw Error('Akses bersama memerlukan STAFF_TOTP_FILE')
   const app = express()
   app.disable('x-powered-by')
   app.use(
@@ -143,7 +82,17 @@ export function createApp(
       throw new Problem('Permintaan tidak valid', 403)
     next()
   })
-  if (monitorToken.length >= 32 && !demo)
+  app.get('/api/auth-info', (req, res) => res.json({ staffMfa: !!keys }))
+  if (readOnly)
+    app.use('/api', (req, res, next) => {
+      if (
+        req.method === 'GET' ||
+        (req.method === 'POST' && ['/login', '/logout'].includes(req.path))
+      )
+        return next()
+      throw new Problem('Pratinjau hanya baca', 403)
+    })
+  if (monitorToken.length >= 32 && !demo && !readOnly)
     app.post(
       '/api/monitor',
       rateLimit({ windowMs: 60000, limit: 2000 }),
@@ -170,18 +119,30 @@ export function createApp(
       message: { error: 'Terlalu banyak percobaan masuk' },
     }),
     async (req, res) => {
-      const { email, password } = z
-        .object({ email: z.email(), password: z.string().max(160) })
+      const { email, password, otp } = z
+        .object({
+          email: z.email(),
+          password: z.string().max(160),
+          otp: z.string().max(6).optional(),
+        })
         .parse(req.body)
       const user = db.one(
         'SELECT * FROM users WHERE enabled=1 AND email=?',
         email,
       )
-      check(
-        await passwordValid(user, password),
-        'Email atau kata sandi salah',
-        401,
-      )
+      if (
+        !(await passwordValid(user, password)) ||
+        !db.one(
+          'SELECT id FROM users WHERE id=? AND enabled=1 AND hash=?',
+          user.id,
+          user.hash,
+        ) ||
+        !acceptCode(db, user, keys, otp)
+      ) {
+        audit(db, user ? actor(user) : 'Tidak dikenal', 'Login gagal', '-')
+        throw new Problem('Periksa email, kata sandi dan kode autentikasi', 401)
+      }
+      audit(db, actor(user), 'Login berhasil', '-')
       const session = randomBytes(32).toString('hex'),
         ttl = 8 * 3600000
       db.run('DELETE FROM sessions WHERE expires<=?', Date.now())
@@ -217,6 +178,7 @@ export function createApp(
   })
   app.post('/api/logout', (req, res) => {
     db.run('DELETE FROM sessions WHERE token=?', req.token)
+    audit(db, actor(req.user), 'Logout', '-')
     res.clearCookie('preventix', cookie).json({ ok: true })
   })
   app.get('/api/state', (req, res) => {
@@ -225,38 +187,56 @@ export function createApp(
       .regex(/^20\d\d-(0[1-9]|1[0-2])$/)
       .parse(req.query.period || localDate().slice(0, 7))
     res.json({
-      ...dashboard(db, req.user, period),
-      routers: operations.includes(req.user.role) ? routers() : [],
+      ...dashboard(db, req.user, period, routers),
       demo,
-      sandbox: demo && !!key,
+      readOnly,
+      sandbox: demo && !!key && req.user.role === 'Finance',
     })
   })
   const post = (path, roles, fn, transaction = true) =>
     app.post('/api/' + path, async (req, res) => {
-      check(roles.includes(req.user.role), 'Akses terbatas', 403)
-      const call = () => fn(req.user, req.body, req.params.id)
+      if (!roles.includes(req.user.role)) {
+        throw new Problem('Akses terbatas', 403)
+      }
+      const call = () => fn(req.user, req.body, req.params.id, req.token)
       const out = transaction ? db.tx(call) : await call()
       res.json(out || { ok: true })
     })
-  post('customers', [...finance, 'Sales'], (u, b) => saveCustomer(db, u, b))
-  post('customers/:id', finance, (u, b, id) => saveCustomer(db, u, b, id))
-  post('cycle', finance, (u) => cycle(db, localDate(), u.name))
-  post('followup/:id', finance, (u, b, id) => followup(db, id, u.name, b))
-  post('payments', finance, (u, b) => manualPay(db, u.name, b))
-  post('cash', finance, (u, b) => cashEntry(db, u.name, b))
-  post('payout/:id', finance, (u, b, id) => payout(db, u.name, id, b))
-  post('reconcile/:id', finance, (u, b, id) => {
+  post('customers', [...finance, 'Sales'], (u, b) =>
+    saveCustomer(db, { ...u, name: actor(u) }, b),
+  )
+  post('customers/:id', finance, (u, b, id) =>
+    saveCustomer(db, { ...u, name: actor(u) }, b, id),
+  )
+  post('plans', admin, (u, b) => {
+    const plan = z.object({ name: line.max(90), price: money }).parse(b)
+    const id = db.run(
+      'INSERT INTO plans(name,price) VALUES(?,?)',
+      plan.name,
+      plan.price,
+    ).lastInsertRowid
+    audit(db, actor(u), 'Tambah paket', String(id))
+    return { id }
+  })
+  post('plans/:id/retire', admin, (u, b, id) => {
     check(
-      db.run(
-        'UPDATE ledger SET reconciled=? WHERE id=? AND reconciled IS NULL',
-        now(),
-        id,
-      ).changes,
-      'Sudah direkonsiliasi atau tidak ditemukan',
+      db.run('UPDATE plans SET enabled=0 WHERE id=? AND enabled=1', id).changes,
+      'Paket tidak aktif',
       409,
     )
-    audit(db, u.name, 'Rekonsiliasi', id)
+    audit(db, actor(u), 'Nonaktifkan paket', id)
   })
+  post('cycle', finance, (u) => cycle(db, localDate(), actor(u)))
+  post('followup/:id', finance, (u, b, id) => followup(db, id, actor(u), b))
+  post('payments', finance, (u, b) =>
+    recorded(db, u, manualPay(db, actor(u), b)),
+  )
+  post('cash', finance, (u, b) => recorded(db, u, cashEntry(db, actor(u), b)))
+  post('payout/:id', finance, (u, b, id) => {
+    requireCheckedReceipt(db, id)
+    return recorded(db, u, payout(db, actor(u), id, b))
+  })
+  post('reconcile/:id', finance, (u, b, id) => reconcile(db, u, id))
   if (demo)
     post('simulate/:id', finance, (u, b, id) => {
       const i = byId(db, 'invoices', id)
@@ -268,42 +248,96 @@ export function createApp(
         'Selesaikan transaksi sandbox',
         409,
       )
-      return settle(db, u.name, {
-        invoice: id,
-        date: localDate(),
-        via: 'Simulasi',
-        account: 'Lokal',
-        reference: 'DEMO-' + id,
-        amount: i.price,
-      })
+      return recorded(
+        db,
+        u,
+        settle(db, actor(u), {
+          invoice: id,
+          date: localDate(),
+          via: 'Simulasi',
+          account: 'Lokal',
+          reference: 'DEMO-' + id,
+          amount: i.price,
+        }),
+      )
     })
   if (demo && key) {
-    post(
-      'checkout/:id',
-      finance,
-      (u, b, id) => checkout(db, u.name, id, key),
-      false,
-    )
+    post('checkout/:id', finance, (u, b, id) => checkout(db, u, id, key), false)
     post('refresh/:id', finance, (u, b, id) => refresh(db, id, key), false)
   }
-  post('tickets', operations, (u, b) => createTicket(db, u.name, b))
-  post('tickets/:id', operations, (u, b, id) => updateTicket(db, u, id, b))
-  post('reports', operations, (u, b) => report(db, u.name, b))
-  post('observations', operations, (u, b) =>
-    observe(db, { ...b, sampled: now() }, u.name),
-  )
+  post('tickets', ops, (u, b) => {
+    requireArea(db, u, b.customer)
+    return createTicket(db, actor(u), b)
+  })
+  post('complaints', ['Customer'], (u, b) => {
+    const { title } = z.strictObject({ title: line }).parse(b)
+    return createTicket(
+      db,
+      actor(u),
+      { customer: u.customerRef, kind: 'GGN', priority: 'Normal', title },
+      'Pelanggan',
+    )
+  })
+  post('tickets/:id', [...ops, 'Teknisi'], (u, b, id) => {
+    requireTicket(db, u, id)
+    return updateTicket(db, { ...u, name: actor(u) }, id, b)
+  })
+  post('reports', ops, (u, b) => {
+    requireArea(db, u, b.customer)
+    return report(db, actor(u), b)
+  })
+  post('observations', ops, (u, b) => {
+    requireArea(db, u, b.customer)
+    return observe(db, { ...b, sampled: now() }, actor(u))
+  })
   post(
     'users',
     admin,
-    async (u, b) => ({ id: await addUser(db, b, u.name) }),
+    async (u, b, id, token) => ({
+      id: await addUser(db, b, actor(u), () => {
+        check(
+          !keys || b.role === 'Customer' || keys.has(b.email.toLowerCase()),
+          'Daftarkan MFA staf di server terlebih dahulu',
+          422,
+        )
+        check(
+          db.one(
+            "SELECT 1 FROM sessions s JOIN users u ON u.id=s.uid WHERE s.token=? AND u.id=? AND s.expires>? AND u.enabled=1 AND u.role='Admin'",
+            token,
+            u.id,
+            Date.now(),
+          ),
+          'Silakan masuk kembali',
+          401,
+        )
+      }),
+    }),
     false,
   )
+  post('users/:id/revoke', admin, (u, b, id) => {
+    byId(db, 'users', id)
+    db.run('DELETE FROM sessions WHERE uid=?', id)
+    audit(db, actor(u), 'Cabut semua sesi', id)
+  })
   post('users/:id/toggle', admin, (u, b, id) => {
     check(u.id !== Number(id), 'Tidak dapat menonaktifkan akun sendiri', 403)
-    byId(db, 'users', id)
+    const target = byId(db, 'users', id)
+    check(
+      !keys ||
+        target.enabled ||
+        target.role === 'Customer' ||
+        keys.has(target.email.toLowerCase()),
+      'Daftarkan MFA staf di server terlebih dahulu',
+      422,
+    )
     db.run('UPDATE users SET enabled=1-enabled WHERE id=?', id)
     db.run('DELETE FROM sessions WHERE uid=?', id)
-    audit(db, u.name, 'Ubah akses akun', id)
+    audit(
+      db,
+      actor(u),
+      byId(db, 'users', id).enabled ? 'Aktifkan akun' : 'Nonaktifkan akun',
+      id,
+    )
   })
   app.use('/api', (req, res) =>
     res.status(404).json({ error: 'Fitur tidak tersedia' }),
@@ -314,8 +348,11 @@ export function createApp(
       return res
         .status(422)
         .json({ error: 'Periksa isian ' + err.issues[0].path.join('.') })
-    if (err instanceof Problem)
+    if (err instanceof Problem) {
+      if (err.status === 403 && req.user)
+        audit(db, actor(req.user), 'Akses ditolak', req.route?.path || 'API')
       return res.status(err.status).json({ error: err.message })
+    }
     if (err.message?.includes('UNIQUE constraint failed'))
       return res.status(409).json({
         error:

@@ -8,8 +8,10 @@ const k = props.kind,
   r = props.item || {},
   db = props.db
 const edit = !!r.id,
-  admin = db.me.role === 'Admin',
-  fin = admin || db.me.role === 'Finance'
+  noc = db.me.role === 'NOCC',
+  tech = db.me.role === 'Teknisi',
+  sales = db.me.role === 'Sales',
+  fin = db.me.role === 'Finance'
 const busy = ref(false),
   error = ref(''),
   copied = ref(false)
@@ -35,8 +37,13 @@ const f = ref({
       ? { status: r.followup, promised: r.promised || db.day }
       : k === 'ticket'
         ? {
-            status: r.status === 'Baru' ? 'Diproses' : r.status,
-            technician: r.technician || db.me.id,
+            status:
+              r.status === 'Verifikasi' && noc
+                ? 'Selesai'
+                : r.status === 'Baru'
+                  ? 'Diproses'
+                  : r.status,
+            technician: r.technician || null,
             cause: r.cause || '',
             resolution: r.resolution || '',
           }
@@ -60,7 +67,10 @@ const titles = {
   report: 'Laporan non-tiket',
   reportDetail: 'Laporan teknis',
   observation: 'Sampel jaringan',
-  user: 'Tambah akun tim',
+  user: 'Tambah akun pengguna',
+  plan: 'Tambah paket',
+  retire: 'Nonaktifkan paket',
+  complaint: 'Lapor gangguan',
   toggle: 'Akses akun',
   message: 'Pratinjau notifikasi',
   payout: 'Bayar komisi',
@@ -79,18 +89,25 @@ const path = {
   report: 'reports',
   observation: 'observations',
   user: 'users',
+  plan: 'plans',
+  retire: 'plans/' + r.id + '/retire',
+  complaint: 'complaints',
   toggle: 'users/' + r.id + '/toggle',
   payout: 'payout/' + r.id,
   simulate: 'simulate/' + r.id,
 }
 const readonly =
+  db.readOnly ||
   (k === 'ticket' &&
-    (!!r.closed || (!admin && r.technician && r.technician !== db.me.id))) ||
+    (!!r.closed ||
+      (tech && (r.status === 'Verifikasi' || r.technician !== db.me.id)))) ||
   (k === 'customer' && edit && !fin) ||
-  (k === 'receipt' && r.reconciled)
+  (k === 'receipt' && (r.reconciled || !r.maker || r.maker === db.me.id))
 const label =
   {
     payment: 'Konfirmasi lunas',
+    retire: 'Nonaktifkan',
+    complaint: 'Kirim laporan',
     cycle: 'Jalankan',
     receipt: 'Tandai cocok',
     simulate: 'Simulasikan lunas',
@@ -125,7 +142,16 @@ async function submit(endpoint = path[k]) {
   busy.value = true
   error.value = ''
   try {
-    const payload = { ...f.value }
+    const payload =
+      k === 'complaint' ? { title: f.value.title } : { ...f.value }
+    if (k === 'user') {
+      if (payload.role !== 'Customer') delete payload.customerRef
+      if (payload.role !== 'NOCC') {
+        delete payload.area
+        delete payload.site
+      }
+      if (!payload.site?.trim()) delete payload.site
+    }
     for (const key of [
       'price',
       'commission',
@@ -194,25 +220,48 @@ async function submit(endpoint = path[k]) {
               required
             />
             <v-text-field v-model="f.area" label="Area" required />
-            <v-text-field v-model="f.pppoe" label="PPPoE (opsional)" />
+            <v-text-field
+              v-if="fin"
+              v-model="f.pppoe"
+              label="PPPoE (opsional)"
+            />
             <v-text-field
               class="wide"
               v-model="f.address"
               label="Alamat instalasi"
             />
-            <v-text-field
-              v-model="f.plan"
-              label="Nama paket"
-              placeholder="Rumah 25 Mbps"
-              required
-            />
-            <v-text-field
-              v-model="f.price"
-              label="Tarif bulanan (Rp)"
-              type="number"
-              min="1"
-              required
-            />
+            <template v-if="sales && !edit">
+              <v-select
+                class="wide"
+                label="Paket aktif"
+                v-model="f.planId"
+                :items="
+                  db.plans.map((p) => ({
+                    title: p.name + ' · ' + rp(p.price),
+                    value: p.id,
+                  }))
+                "
+                no-data-text="Belum ada paket aktif"
+              />
+              <p v-if="!db.plans.length" class="wide note">
+                Minta Admin menambahkan paket terlebih dahulu.
+              </p>
+            </template>
+            <template v-else>
+              <v-text-field
+                v-model="f.plan"
+                label="Nama paket"
+                placeholder="Rumah 25 Mbps"
+                required
+              />
+              <v-text-field
+                v-model="f.price"
+                label="Tarif bulanan (Rp)"
+                type="number"
+                min="1"
+                required
+              />
+            </template>
             <v-text-field
               v-model="f.dueDay"
               label="Tanggal jatuh tempo"
@@ -292,7 +341,7 @@ async function submit(endpoint = path[k]) {
             <button class="outline row" type="button" @click="print">
               <Printer :size="15" />Cetak
             </button>
-            <template v-if="!r.payment">
+            <template v-if="fin && !db.readOnly && !r.payment">
               <button
                 class="outline"
                 type="button"
@@ -451,7 +500,17 @@ async function submit(endpoint = path[k]) {
             <dt>Rekonsiliasi</dt>
             <dd>{{ fmt(r.reconciled, true) }}</dd>
           </dl>
-          <p v-if="!r.reconciled" class="note">
+          <p v-if="r.checkedBy" class="note">
+            Diperiksa oleh {{ r.checkedBy }} (#{{ r.checker }})
+          </p>
+          <p v-else-if="!r.reconciled && !r.maker" class="note">
+            Identitas pencatat belum terverifikasi. Perlu pemeriksaan data
+            sumber.
+          </p>
+          <p v-else-if="!r.reconciled && r.maker === db.me.id" class="note">
+            Petugas Finance lain harus memeriksa transaksi yang kamu catat.
+          </p>
+          <p v-else-if="!r.reconciled" class="note">
             Tandai cocok setelah membandingkan dengan mutasi bank atau setoran
             tunai.
           </p>
@@ -489,8 +548,11 @@ async function submit(endpoint = path[k]) {
         <template v-if="k === 'ticket'">
           <b>{{ r.id }} · {{ r.title }}</b>
           <p>
-            {{ c.name }} · {{ c.phone }}<br />{{ c.area }} ·
-            {{ c.address || c.pppoe }} · {{ c.plan }}
+            {{
+              [c.name, c.phone, c.area, c.address || c.pppoe, c.plan]
+                .filter(Boolean)
+                .join(' · ')
+            }}
           </p>
           <p class="note">
             {{ r.source }} · {{ fmt(r.created, true)
@@ -509,30 +571,45 @@ async function submit(endpoint = path[k]) {
             <v-select
               label="Pelaksana"
               v-model="f.technician"
-              :readonly="!admin || !!readonly"
-              :items="options(['Teknisi', 'Admin'])"
+              :readonly="!noc || !!readonly || f.status === 'Selesai'"
+              :items="options(['Teknisi'])"
             />
             <v-select
               label="Status"
               v-model="f.status"
               :readonly="!!readonly"
-              :items="['Diproses', 'Menunggu', 'Selesai']"
+              :items="[
+                'Diproses',
+                'Menunggu',
+                ...(tech
+                  ? ['Verifikasi']
+                  : r.status === 'Verifikasi'
+                    ? ['Selesai']
+                    : []),
+              ]"
             />
           </div>
           <v-text-field
             v-if="r.kind === 'GGN'"
             label="Penyebab"
             v-model="f.cause"
-            :readonly="!!readonly"
-            :required="f.status === 'Selesai'"
+            :readonly="noc || !!readonly"
+            :required="f.status === 'Verifikasi'"
           />
           <v-textarea
             label="Tindakan / hasil pekerjaan"
             v-model="f.resolution"
             rows="3"
-            :readonly="!!readonly"
-            :required="f.status === 'Selesai'"
+            :readonly="noc || !!readonly"
+            :required="f.status === 'Verifikasi'"
           />
+          <p v-if="!r.closed && !db.readOnly" class="note">
+            {{
+              tech
+                ? 'Pilih Verifikasi setelah pekerjaan selesai. NOCC akan memeriksa laporan.'
+                : 'Tugaskan teknisi. Status Selesai tersedia setelah teknisi menyerahkan laporan.'
+            }}
+          </p>
           <p v-if="r.kind === 'PSB' && !r.closed" class="note">
             Menyelesaikan PSB akan mengaktifkan layanan dan membuat tagihan
             pertama.
@@ -626,14 +703,71 @@ async function submit(endpoint = path[k]) {
             <Copy :size="16" />{{ copied ? 'Tersalin' : 'Salin teks' }}
           </button>
         </template>
+        <template v-if="k === 'complaint'">
+          <p class="note">
+            Laporan untuk layanan {{ db.me.customerRef }}. Jangan cantumkan kata
+            sandi atau PIN.
+          </p>
+          <v-text-field
+            label="Ringkasan gangguan"
+            maxlength="120"
+            v-model="f.title"
+            required
+          />
+        </template>
+        <template v-if="k === 'plan'">
+          <v-text-field
+            v-model="f.name"
+            maxlength="90"
+            label="Nama paket"
+            required
+          />
+          <v-text-field
+            type="number"
+            min="1"
+            v-model="f.price"
+            label="Tarif bulanan (Rp)"
+            required
+          />
+        </template>
+        <p v-if="k === 'retire'">
+          {{ r.name }} tidak akan tersedia untuk pendaftaran baru. Pelanggan
+          lama tetap memakai paketnya.
+        </p>
         <template v-if="k === 'user'">
           <v-text-field v-model="f.name" label="Nama" required />
           <v-text-field v-model="f.email" label="Email" type="email" required />
           <v-select
             v-model="f.role"
             label="Peran"
-            :items="['Admin', 'Finance', 'Teknisi', 'Sales']"
+            :items="[
+              'Admin',
+              'Finance',
+              'NOCC',
+              'Teknisi',
+              'Sales',
+              'Customer',
+            ]"
           />
+          <template v-if="f.role === 'NOCC'">
+            <v-text-field label="Area pelanggan" v-model="f.area" required />
+            <v-text-field label="Site router (opsional)" v-model="f.site" />
+            <p class="note">
+              Gunakan nama persis seperti di data pelanggan dan Zabbix.
+              Kosongkan site untuk menutup akses router.
+            </p>
+          </template>
+          <template v-if="f.role === 'Customer'">
+            <v-autocomplete
+              label="Layanan pelanggan"
+              v-model="f.customerRef"
+              :items="customers"
+            />
+            <p class="note">
+              Pastikan identitas pemilik sesuai. Akun ini akan melihat seluruh
+              riwayat tagihan layanan tersebut.
+            </p>
+          </template>
           <v-text-field
             v-model="f.password"
             label="Kata sandi (minimal 12 karakter)"
@@ -647,6 +781,15 @@ async function submit(endpoint = path[k]) {
           ><p>
             {{ r.enabled ? 'Nonaktifkan' : 'Aktifkan' }} akun {{ r.name }}?
             Semua sesi akun ini akan ditutup.
+            <button
+              v-if="r.enabled && !db.readOnly"
+              type="button"
+              class="outline"
+              :disabled="busy"
+              @click="submit('users/' + r.id + '/revoke')"
+            >
+              Cabut sesi saja
+            </button>
           </p></template
         >
         <p v-if="error" class="red" role="alert">{{ error }}</p>
@@ -656,7 +799,9 @@ async function submit(endpoint = path[k]) {
           readonly || !path[k] ? 'Tutup' : 'Batal'
         }}</v-btn>
         <v-btn
-          v-if="k === 'invoice' && !r.payment && !terminal"
+          v-if="
+            k === 'invoice' && fin && !db.readOnly && !r.payment && !terminal
+          "
           color="primary"
           @click="emit('open', 'payment', r)"
           >Catat pembayaran</v-btn
