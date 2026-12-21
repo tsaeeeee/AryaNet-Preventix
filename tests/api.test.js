@@ -243,8 +243,8 @@ test('Customer has one service, own invoice history and sanitized incident statu
       assert.ok(!(k in data.customers[0]))
     assert.ok(!('url' in data.invoices[0]))
   }
-  await assert.rejects(create('Customer', 'unbound'), /pelanggan/)
-  await assert.rejects(create('NOCC', 'noarea'), /Area/)
+  await assert.rejects(create('Customer', 'unbound'), /registered customer/)
+  await assert.rejects(create('NOCC', 'noarea'), /area for this NOCC account/)
 })
 test('NOCC area and router site, reassignment and independent PSB verification', async (t) => {
   const { db, call, login, create } = await setup(t, {
@@ -442,7 +442,7 @@ test('missing staff MFA enrollment fails closed without creating a session', asy
   )
   assert.equal(db.one('SELECT count(*) n FROM sessions').n, 0)
   assert.equal(
-    db.one("SELECT count(*) n FROM audit WHERE action='Login gagal'").n,
+    db.one("SELECT count(*) n FROM audit WHERE action='Sign-in failed'").n,
     1,
   )
 })

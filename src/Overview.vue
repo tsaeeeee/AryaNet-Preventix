@@ -13,7 +13,7 @@ import {
   Banknote,
   FlaskConical,
 } from '@lucide/vue'
-import { sum, rp, month, fmt, tone } from './format'
+import { sum, rp, month, fmt, tone, labelFor, transactions } from './format'
 const props = defineProps({ db: Object })
 const emit = defineEmits(['go', 'open'])
 const selected = ref(null)
@@ -27,35 +27,37 @@ const stats = computed(() => {
   const overdue = unpaid.filter((i) => i.due < day)
   const cards = [
     {
-      title: 'Kas masuk',
+      title: 'Cash in',
       value: rp(ins),
       icon: ArrowDownLeft,
-      text: income.length + ' transaksi',
-      dest: 'Kas',
+      text: transactions(income.length),
+      dest: 'Cash',
       accent: 'green',
     },
     {
-      title: 'Kas keluar',
+      title: 'Cash out',
       value: rp(outs),
       icon: ArrowUpRight,
-      text: ledger.length - income.length + ' transaksi',
-      dest: 'Kas',
+      text: transactions(ledger.length - income.length),
+      dest: 'Cash',
       accent: 'red',
     },
     {
-      title: 'Sisa tagihan',
+      title: 'Outstanding balance',
       value: rp(sum(unpaid, 'price')),
       icon: ReceiptText,
-      text: overdue.length + ' lewat jatuh tempo',
-      dest: 'Tagihan',
+      text: overdue.length + ' overdue',
+      dest: 'Invoices',
       accent: 'gold',
     },
     {
-      title: 'Pelanggan aktif',
+      title: 'Active customers',
       value: customers.filter((c) => c.state === 'Aktif').length,
       icon: Users,
-      text: 'Dari ' + customers.length + ' pelanggan saat ini',
-      dest: 'Pelanggan',
+      text:
+        customers.length +
+        (customers.length === 1 ? ' customer in total' : ' customers in total'),
+      dest: 'Customers',
       accent: 'blue',
     },
   ]
@@ -92,7 +94,7 @@ const stats = computed(() => {
   }
 })
 const compact = (n) =>
-  Intl.NumberFormat('id-ID', {
+  Intl.NumberFormat('en-GB', {
     notation: 'compact',
     maximumFractionDigits: 1,
   }).format(n)
@@ -110,17 +112,17 @@ const compact = (n) =>
   <div class="overview-grid">
     <section class="panel chart">
       <div class="row space">
-        <h2>Arus kas harian</h2>
+        <h2>Daily cash flow</h2>
         <button
           class="icon"
-          aria-label="Buka arus kas"
-          @click="emit('go', 'Kas')"
+          aria-label="View cash flow"
+          @click="emit('go', 'Cash')"
         >
           <ArrowUpRight :size="18" />
         </button>
       </div>
       <div class="row chart-head">
-        <b>{{ rp(stats.ins - stats.outs) }}</b><small>Arus kas bersih</small>
+        <b>{{ rp(stats.ins - stats.outs) }}</b><small>Net cash flow</small>
       </div>
       <div class="plot" @mouseleave="selected = null">
         <span
@@ -135,7 +137,7 @@ const compact = (n) =>
           v-for="(p, i) of stats.points"
           :key="i"
           :aria-label="
-            fmt(p.date) + ' masuk ' + rp(p.in) + ' keluar ' + rp(p.out)
+            fmt(p.date) + ', cash in ' + rp(p.in) + ', cash out ' + rp(p.out)
           "
           @mouseenter="selected = i"
           @click="selected = i"
@@ -157,26 +159,26 @@ const compact = (n) =>
               ) + '%',
           }"
         >
-          <b>{{ fmt(stats.points[selected].date) }}</b><br />Masuk
-          {{ rp(stats.points[selected].in) }}<br />Keluar
+          <b>{{ fmt(stats.points[selected].date) }}</b><br />Cash in
+          {{ rp(stats.points[selected].in) }}<br />Cash out
           {{ rp(stats.points[selected].out) }}
         </div>
       </div>
       <div class="legend row">
-        <span>Masuk</span><span>Keluar</span
+        <span>Cash in</span><span>Cash out</span
         ><small>{{ month(db.period) }}</small>
       </div>
     </section>
     <section class="panel channels">
       <div class="row space">
-        <h2>Penerimaan</h2>
+        <h2>Payments received</h2>
         <Wallet :size="19" />
       </div>
       <div class="row chart-head">
         <b>{{ stats.ratio }}%</b
         ><small
-          >{{ stats.paid.length }} dari {{ db.invoices.length }} tagihan
-          lunas</small
+          >{{ stats.paid.length }} of {{ db.invoices.length }}
+          {{ db.invoices.length === 1 ? 'invoice' : 'invoices' }} paid</small
         >
       </div>
       <div class="track"><i :style="{ width: stats.ratio + '%' }"></i></div>
@@ -196,30 +198,33 @@ const compact = (n) =>
           />
         </div>
         <span
-          >{{ c.via }} <small>{{ c.count }} transaksi</small></span
+          >{{ labelFor(c.via) }}
+          <small>{{ transactions(c.count) }}</small></span
         ><b>{{ rp(c.total) }}</b>
       </div>
-      <p v-if="!stats.channels.length" class="empty">Belum ada penerimaan.</p>
+      <p v-if="!stats.channels.length" class="empty">
+        No payments received yet.
+      </p>
     </section>
   </div>
   <section class="panel listing">
     <div class="bar row space">
       <h2>
-        Tagihan belum lunas <small>{{ stats.unpaid.length }}</small>
+        Unpaid invoices <small>{{ stats.unpaid.length }}</small>
       </h2>
-      <button class="text-link row" @click="emit('go', 'Tagihan')">
-        Semua tagihan <ArrowRight :size="15" />
+      <button class="text-link row" @click="emit('go', 'Invoices')">
+        All invoices <ArrowRight :size="15" />
       </button>
     </div>
     <div class="table-wrap">
       <table>
         <thead>
           <tr>
-            <th>Pelanggan</th>
-            <th>No. tagihan</th>
-            <th>Jatuh tempo</th>
+            <th>Customer</th>
+            <th>Invoice number</th>
+            <th>Due date</th>
             <th>Status</th>
-            <th class="right">Nominal</th>
+            <th class="right">Amount</th>
             <th></th>
           </tr>
         </thead>
@@ -235,13 +240,15 @@ const compact = (n) =>
             <td>{{ i.id }}</td>
             <td>{{ fmt(i.due) }}</td>
             <td>
-              <span :class="['tag', tone(i.status)]">{{ i.status }}</span>
+              <span :class="['tag', tone(i.status)]">{{
+                labelFor(i.status)
+              }}</span>
             </td>
             <td class="right">
               <b>{{ rp(i.price) }}</b>
             </td>
             <td>
-              <button class="icon" :aria-label="'Buka ' + i.id">
+              <button class="icon" :aria-label="'Open ' + i.id">
                 <ChevronRight :size="16" />
               </button>
             </td>
@@ -250,7 +257,7 @@ const compact = (n) =>
       </table>
     </div>
     <p v-if="!stats.unpaid.length" class="empty">
-      Tidak ada tagihan terbuka pada periode ini.
+      No open invoices for this period.
     </p>
   </section>
 </template>

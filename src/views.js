@@ -1,4 +1,4 @@
-import { fmt, rp, duration, sum } from './format.js'
+import { fmt, rp, duration, sum, labelFor, month } from './format.js'
 import {
   LayoutDashboard,
   Users,
@@ -17,46 +17,46 @@ const fin = ['Finance'],
   ops = ['NOCC'],
   all = [...fin, 'Sales']
 export const pages = [
-  ['Layanan', 'Layanan saya', RadioTower, ['Customer'], 'Pelanggan'],
-  ['Invoice', 'Tagihan saya', ReceiptText, ['Customer'], 'Pelanggan'],
+  ['Service', 'My service', RadioTower, ['Customer'], 'Account'],
+  ['Invoice', 'My invoices', ReceiptText, ['Customer'], 'Account'],
   [
-    'Gangguan',
-    'Tiket saya',
+    'MyTickets',
+    'My tickets',
     ClipboardList,
     ['Customer'],
-    'Pelanggan',
-    'Lapor gangguan',
+    'Account',
+    'Report an issue',
     'complaint',
   ],
-  ['Tugas', 'Tugas saya', ClipboardList, ['Teknisi'], 'Lapangan'],
+  ['Assignments', 'My assignments', ClipboardList, ['Teknisi'], 'Field work'],
 
   [
-    'Ringkasan',
-    'Ringkasan',
+    'Dashboard',
+    'Dashboard',
     LayoutDashboard,
     fin,
-    'Utama',
-    'Pelanggan baru',
+    'Main',
+    'New customer',
     'customer',
   ],
-  ['Pelanggan', 'Pelanggan', Users, all, 'Utama', 'Pelanggan baru', 'customer'],
+  ['Customers', 'Customers', Users, all, 'Main', 'New customer', 'customer'],
   [
-    'Tagihan',
-    'Tagihan',
+    'Invoices',
+    'Invoices',
     ReceiptText,
     fin,
-    'Keuangan',
-    'Terbitkan tagihan',
+    'Finance',
+    'Issue invoices',
     'cycle',
   ],
-  ['Kas', 'Arus kas', Wallet, fin, 'Keuangan', 'Catat transaksi', 'cash'],
+  ['Cash', 'Cash flow', Wallet, fin, 'Finance', 'Record transaction', 'cash'],
   [
-    'Tiket',
-    'Tiket teknis',
+    'Tickets',
+    'Service tickets',
     ClipboardList,
     ops,
-    'Operasional',
-    'Tiket baru',
+    'Operations',
+    'New ticket',
     'newTicket',
   ],
   [
@@ -64,49 +64,55 @@ export const pages = [
     'Monitoring',
     RadioTower,
     ops,
-    'Operasional',
-    'Catat sampel',
+    'Operations',
+    'Record sample',
     'observation',
   ],
-  ['Router', 'Perangkat jaringan', Router, ops, 'Operasional'],
+  ['Router', 'Network devices', Router, ops, 'Operations'],
   [
-    'Laporan',
-    'Laporan teknis',
+    'Reports',
+    'Technical reports',
     NotebookText,
     ops,
-    'Operasional',
-    'Tambah laporan',
+    'Operations',
+    'New report',
     'report',
   ],
   [
     'Sales',
-    'Sales & komisi',
+    'Sales & commissions',
     BadgePercent,
     [...fin, 'Sales'],
-    'Operasional',
-    'Pelanggan baru',
+    'Operations',
+    'New customer',
     'customer',
   ],
-  ['Pesan', 'Notifikasi', MessagesSquare, [...fin, ...ops], 'Sistem'],
   [
-    'Akun',
-    'Akun pengguna',
+    'Notifications',
+    'Notifications',
+    MessagesSquare,
+    [...fin, ...ops],
+    'System',
+  ],
+  [
+    'Accounts',
+    'User accounts',
     ShieldCheck,
     ['Admin'],
-    'Sistem',
-    'Tambah akun',
+    'System',
+    'Add account',
     'user',
   ],
   [
-    'Paket',
-    'Katalog paket',
+    'Plans',
+    'Plan catalog',
     ReceiptText,
     ['Admin'],
-    'Sistem',
-    'Tambah paket',
+    'System',
+    'Add plan',
     'plan',
   ],
-  ['Log', 'Riwayat aktivitas', History, ['Admin'], 'Sistem'],
+  ['Log', 'Activity log', History, ['Admin'], 'System'],
 ]
 export function view(db, page) {
   const {
@@ -140,15 +146,19 @@ export function view(db, page) {
   })
   const active = customers.filter((c) => c.state === 'Aktif')
   switch (page) {
-    case 'Layanan':
+    case 'Service':
       return table(
-        ['Nomor layanan', 'Pelanggan', 'Paket', 'Tarif bulanan', 'Status'],
+        ['Service ID', 'Customer', 'Plan', 'Monthly fee', 'Status'],
         customers.map((c) =>
-          row(c, [c.id, c.name, c.plan, rp(c.price), c.state], c.state),
+          row(
+            c,
+            [c.id, c.name, c.plan, rp(c.price), labelFor(c.state)],
+            labelFor(c.state),
+          ),
         ),
         [
           [
-            'Tagihan belum lunas',
+            'Outstanding balance',
             rp(
               sum(
                 invoices.filter((i) => !i.payment),
@@ -156,65 +166,69 @@ export function view(db, page) {
               ),
             ),
           ],
-          ['Tiket terbuka', tickets.filter((t) => !t.closed).length],
+          ['Open tickets', tickets.filter((t) => !t.closed).length],
         ],
-        'Buka Tagihan saya untuk melihat riwayat pembayaran atau Tiket saya untuk melaporkan gangguan.',
+        'View your payment history under My invoices or report a service issue under My tickets.',
       )
-    case 'Gangguan':
+    case 'MyTickets':
       return table(
-        ['Nomor tiket', 'Jenis', 'Dibuka', 'Status', 'Selesai'],
+        ['Ticket ID', 'Type', 'Opened', 'Status', 'Closed'],
         tickets.map((t) =>
           row(
             t,
             [
               t.id,
-              { PSB: 'Pemasangan', GGN: 'Gangguan', MTC: 'Pemeliharaan' }[
-                t.kind
-              ],
+              labelFor(t.kind),
               fmt(t.created, true),
-              t.status,
+              labelFor(t.status),
               fmt(t.closed, true),
             ],
-            t.status,
+            labelFor(t.status),
           ),
         ),
       )
     case 'Invoice':
       return table(
-        ['Tagihan', 'Periode', 'Jatuh tempo', 'Total', 'Status'],
+        ['Invoice', 'Billing period', 'Due date', 'Total', 'Status'],
         invoices.map((i) =>
           row(
             i,
-            [i.id, i.period, fmt(i.due), rp(i.price), i.status],
-            i.status,
+            [
+              i.id,
+              month(i.period),
+              fmt(i.due),
+              rp(i.price),
+              labelFor(i.status),
+            ],
+            labelFor(i.status),
             'invoice',
-            'Detail',
+            'Details',
           ),
         ),
       )
-    case 'Paket':
+    case 'Plans':
       return table(
-        ['Paket', 'Tarif bulanan', 'Status'],
+        ['Plan', 'Monthly fee', 'Status'],
         (db.plans || []).map((p) =>
           row(
             p,
-            [p.name, rp(p.price), p.enabled ? 'Aktif' : 'Nonaktif'],
-            p.enabled ? 'Aktif' : 'Nonaktif',
+            [p.name, rp(p.price), p.enabled ? 'Active' : 'Inactive'],
+            p.enabled ? 'Active' : 'Inactive',
             p.enabled ? 'retire' : null,
-            p.enabled ? 'Nonaktifkan' : '',
+            p.enabled ? 'Deactivate' : '',
           ),
         ),
         [],
-        'Paket aktif dapat dipilih Sales. Perubahan katalog tidak mengubah langganan yang sudah berjalan.',
+        'Sales can select active plans. Catalog changes do not affect existing subscriptions.',
       )
-    case 'Pelanggan':
+    case 'Customers':
       return table(
         [
-          'Nama pelanggan',
+          'Customer name',
           ...(db.me.role === 'Sales' ? [] : ['PPPoE']),
           'Area',
-          'Paket',
-          'Tarif / bulan',
+          'Plan',
+          'Monthly fee',
           'Status',
         ],
         customers.map((c) =>
@@ -226,26 +240,26 @@ export function view(db, page) {
               c.area,
               c.plan,
               rp(c.price),
-              c.state,
+              labelFor(c.state),
             ],
-            c.state,
+            labelFor(c.state),
             'customer',
-            fin.includes(db.me.role) ? 'Kelola' : 'Detail',
+            fin.includes(db.me.role) ? 'Manage' : 'Details',
             c.phone,
           ),
         ),
         [
-          ['Aktif', active.length],
+          ['Active', active.length],
           [
-            'Pemasangan',
+            'Pending installation',
             customers.filter((c) => c.state === 'Pemasangan').length,
           ],
-          ['Suspend', customers.filter((c) => c.state === 'Suspend').length],
+          ['Suspended', customers.filter((c) => c.state === 'Suspend').length],
         ],
       )
-    case 'Tagihan':
+    case 'Invoices':
       return table(
-        ['Tagihan', 'Pelanggan', 'Jatuh tempo', 'Nominal', 'Status'],
+        ['Invoice', 'Customer', 'Due date', 'Amount', 'Status'],
         invoices.map((i) =>
           row(
             i,
@@ -253,21 +267,21 @@ export function view(db, page) {
               [i.id, i.plan],
               [i.name, i.customer],
               i.promised && !i.payment
-                ? [fmt(i.due), 'Janji ' + fmt(i.promised)]
+                ? [fmt(i.due), 'Promised ' + fmt(i.promised)]
                 : fmt(i.due),
               rp(i.price),
-              i.status,
+              labelFor(i.status),
             ],
-            i.status,
+            labelFor(i.status),
             'invoice',
-            'Detail',
+            'Details',
             i.payment || '',
           ),
         ),
         [
-          ['Nilai tagihan', rp(sum(invoices, 'price'))],
+          ['Total billed', rp(sum(invoices, 'price'))],
           [
-            'Lunas',
+            'Paid',
             rp(
               sum(
                 invoices.filter((i) => i.payment),
@@ -276,7 +290,7 @@ export function view(db, page) {
             ),
           ],
           [
-            'Belum lunas',
+            'Unpaid',
             rp(
               sum(
                 invoices.filter((i) => !i.payment),
@@ -285,17 +299,17 @@ export function view(db, page) {
             ),
           ],
         ],
-        'Periode mengikuti bulan tagihan. Pembayaran dicatat pada tanggal uang diterima.',
+        'Invoices are grouped by billing month. Payments are recorded on the date the funds arrive.',
       )
-    case 'Kas':
+    case 'Cash':
       return table(
         [
-          'Transaksi',
-          'Tanggal',
-          'Via',
-          'Atas nama / petugas',
-          'Nilai',
-          'Rekonsiliasi',
+          'Transaction',
+          'Date',
+          'Method',
+          'Account holder or cashier',
+          'Amount',
+          'Reconciliation',
         ],
         ledger.map((l) =>
           row(
@@ -303,74 +317,74 @@ export function view(db, page) {
             [
               [l.id, l.name || l.category],
               fmt(l.date),
-              l.via,
+              labelFor(l.via),
               l.account,
               rp(l.amount),
-              l.reconciled ? 'Cocok' : 'Belum',
+              l.reconciled ? 'Reconciled' : 'Pending',
             ],
-            l.reconciled ? 'Cocok' : 'Belum',
+            l.reconciled ? 'Reconciled' : 'Pending',
             'receipt',
-            'Detail',
+            'Details',
             [l.invoice, l.reference, l.customer, l.area, l.pppoe, l.name].join(
               ' ',
             ),
           ),
         ),
         [
-          ['Masuk', rp(sum(ledger.filter((l) => l.amount > 0)))],
-          ['Keluar', rp(-sum(ledger.filter((l) => l.amount < 0)))],
-          ['Arus kas bersih', rp(sum(ledger))],
+          ['Cash in', rp(sum(ledger.filter((l) => l.amount > 0)))],
+          ['Cash out', rp(-sum(ledger.filter((l) => l.amount < 0)))],
+          ['Net cash flow', rp(sum(ledger))],
         ],
-        'Kas berdasarkan tanggal transaksi. Filter nama petugas untuk memeriksa setoran tunai.',
+        'Cash flow uses the transaction date. Search by cashier name to review cash deposits.',
       )
-    case 'Tugas':
-    case 'Tiket':
+    case 'Assignments':
+    case 'Tickets':
       return table(
-        ['Tiket', 'Pelanggan', 'Prioritas', 'Pelaksana', 'Status'],
+        ['Ticket', 'Customer', 'Priority', 'Technician', 'Status'],
         tickets.map((t) =>
           row(
             t,
             [
               [t.id, t.title],
               [customer(t.customer), clients[t.customer].area],
-              t.priority,
+              labelFor(t.priority),
               people[t.technician],
-              t.status,
+              labelFor(t.status),
             ],
-            t.status,
+            labelFor(t.status),
             'ticket',
-            'Buka',
+            'Open',
             t.customer,
           ),
         ),
         [
-          ['Terbuka', tickets.filter((t) => !t.closed).length],
-          ['Belum ditugaskan', tickets.filter((t) => !t.technician).length],
-          ['Selesai', tickets.filter((t) => t.closed).length],
+          ['Open', tickets.filter((t) => !t.closed).length],
+          ['Unassigned', tickets.filter((t) => !t.technician).length],
+          ['Completed', tickets.filter((t) => t.closed).length],
         ],
       )
     case 'Router': {
       const speed = (n) =>
         n == null
           ? '—'
-          : (n / 1e6).toLocaleString('id-ID', { maximumFractionDigits: 2 }) +
+          : (n / 1e6).toLocaleString('en-GB', { maximumFractionDigits: 2 }) +
             ' Mbps'
       return table(
         [
-          'Perangkat',
-          'Lokasi',
-          'Uptime hardware',
+          'Device',
+          'Site',
+          'Device uptime',
           'RX',
           'TX',
-          'Sampel',
-          'Kondisi data',
+          'Sample time',
+          'Data status',
         ],
         db.routers.map((r) => {
           const state = !r.sampled
-            ? 'Tanpa data'
+            ? 'No data'
             : Date.now() - Date.parse(r.sampled) > 300000
-              ? 'Kedaluwarsa'
-              : 'Terkini'
+              ? 'Stale'
+              : 'Current'
           return row(
             { ...r, id: r.name },
             [
@@ -387,30 +401,30 @@ export function view(db, page) {
         }),
         [],
         db.demo
-          ? 'Data simulasi untuk router. Uptime hardware dihitung sejak router menyala.'
-          : 'Data dari item Zabbix yang dipetakan. Data lebih dari 5 menit ditandai kedaluwarsa.',
+          ? 'Simulated router data. Uptime starts when the router powers on.'
+          : 'Data comes from the configured Zabbix items. Samples older than five minutes are marked as stale.',
       )
     }
     case 'Monitor': {
       const mindex = Object.fromEntries(metrics.map((m) => [m.customer, m]))
       return table(
         [
-          'Pelanggan',
+          'Customer',
           'PPPoE',
-          'Optik',
+          'Optical signal',
           'RX (dBm)',
-          'Suhu (°C)',
-          'Uptime perangkat',
-          'Uptime PPP',
-          'Inform ACS',
-          'Sampel terakhir',
+          'Temperature (°C)',
+          'Device uptime',
+          'PPP uptime',
+          'Last ACS inform',
+          'Last sample',
         ],
         active.map((c) => {
           const m = mindex[c.id] || {}
           const state = m.maintenance
             ? 'Maintenance'
             : m.sampled && Date.now() - Date.parse(m.sampled) > 360000
-              ? 'Kedaluwarsa'
+              ? 'Stale'
               : m.ppp || 'Unknown'
           return row(
             { customer: c.id, ...m },
@@ -426,7 +440,7 @@ export function view(db, page) {
                 ? [
                     fmt(m.lastInform, true),
                     Date.now() - Date.parse(m.lastInform) > 3300000
-                      ? 'Periksa ACS'
+                      ? 'Check ACS'
                       : '',
                   ]
                 : null,
@@ -434,34 +448,37 @@ export function view(db, page) {
             ],
             state,
             'observation',
-            'Detail',
+            'Details',
             c.id,
           )
         }),
         [
-          ['Pelanggan aktif', active.length],
-          ['Sampel tersimpan', metrics.length],
-          ['LOS terakhir', metrics.filter((m) => m.optic === 'LOS').length],
+          ['Active customers', active.length],
+          ['Recorded samples', metrics.length],
+          [
+            'Latest LOS readings',
+            metrics.filter((m) => m.optic === 'LOS').length,
+          ],
         ],
-        'Menampilkan sampel terakhir yang diterima. Periksa waktunya sebelum menilai gangguan. Data lama ACS saja tidak membuat tiket.',
+        'Check the time of the latest sample before assessing an outage. An outdated ACS reading alone does not trigger a ticket.',
       )
     }
-    case 'Laporan':
+    case 'Reports':
       return table(
-        ['Laporan', 'Pelanggan', 'Pelaksana', 'Kategori', 'Waktu'],
+        ['Report', 'Customer', 'Reported by', 'Category', 'Time'],
         reports.map((r) =>
           row(
             r,
             [
-              [r.id, r.ticket || 'Non-tiket'],
+              [r.id, r.ticket || 'No ticket'],
               customer(r.customer),
               r.author,
-              r.category,
+              r.ticket ? labelFor(r.category) : r.category,
               fmt(r.date, true),
             ],
-            r.category,
+            r.ticket ? labelFor(r.category) : r.category,
             'reportDetail',
-            'Baca',
+            'View',
             r.details,
           ),
         ),
@@ -473,20 +490,20 @@ export function view(db, page) {
         .map((c) => {
           const s = payouts[c.id],
             state = s?.payout
-              ? 'Dibayar'
+              ? 'Paid'
               : s
                 ? s.reconciled
-                  ? 'Siap bayar'
-                  : 'Menunggu rekonsiliasi'
+                  ? 'Ready to pay'
+                  : 'Pending reconciliation'
                 : c.commission
-                  ? 'Menunggu'
-                  : 'Tanpa komisi'
+                  ? 'Pending'
+                  : 'No commission'
           return row(
             { ...c, ...s },
             [
               [c.name, c.id],
               people[c.sales],
-              c.state,
+              labelFor(c.state),
               rp(s?.amount ?? c.commission),
               state,
             ],
@@ -495,49 +512,49 @@ export function view(db, page) {
               ? 'payout'
               : 'commission',
             s?.reconciled && !s.payout && fin.includes(db.me.role)
-              ? 'Bayar'
-              : 'Detail',
+              ? 'Pay'
+              : 'Details',
           )
         })
       return table(
-        ['Pelanggan', 'Sales', 'Layanan', 'Komisi', 'Status'],
+        ['Customer', 'Sales', 'Service', 'Commission', 'Status'],
         rows,
         [
-          ['Registrasi', rows.length],
+          ['Registrations', rows.length],
           [
-            'Siap bayar',
+            'Ready to pay',
             rp(sum(sales.filter((s) => s.reconciled && !s.payout))),
           ],
-          ['Dibayarkan', rp(sum(sales.filter((s) => s.payout)))],
+          ['Paid out', rp(sum(sales.filter((s) => s.payout)))],
         ],
-        'Komisi bisa dicairkan setelah petugas kedua memeriksa penerimaan pertama.',
+        'A second Finance user must reconcile the first payment before the commission can be paid.',
       )
     }
-    case 'Pesan':
+    case 'Notifications':
       return table(
-        ['Referensi', 'Tujuan', 'Isi pesan', 'Dibuat', 'Status'],
+        ['Reference', 'Recipient', 'Message', 'Created', 'Status'],
         notices.map((n) =>
           row(
             n,
             [
               n.entity,
-              n.target,
+              labelFor(n.target),
               n.message.split('\n')[0],
               fmt(n.created, true),
-              n.archived ? 'Arsip' : 'Draf',
+              n.archived ? 'Archived' : 'Draft',
             ],
-            n.archived ? 'Arsip' : 'Draf',
+            n.archived ? 'Archived' : 'Draft',
             'message',
-            'Lihat',
+            'View',
             n.message,
           ),
         ),
         [],
-        '500 pesan terbaru. Pengiriman WhatsApp nonaktif. Draf yang kedaluwarsa diarsipkan ketika pembayaran masuk.',
+        'Showing the latest 500 messages. WhatsApp delivery is disabled. Payment automatically archives outstanding reminders.',
       )
-    case 'Akun':
+    case 'Accounts':
       return table(
-        ['Nama', 'Email', 'Peran', 'Akses'],
+        ['Name', 'Email', 'Role', 'Access'],
         users.map((u) =>
           row(
             u,
@@ -545,25 +562,25 @@ export function view(db, page) {
               u.name,
               u.email,
               [
-                u.role,
+                labelFor(u.role),
                 u.customerRef || [u.area, u.site].filter(Boolean).join(' · '),
               ],
-              u.enabled ? 'Aktif' : 'Nonaktif',
+              u.enabled ? 'Active' : 'Inactive',
             ],
-            u.enabled ? 'Aktif' : 'Nonaktif',
+            u.enabled ? 'Active' : 'Inactive',
             u.id !== db.me.id ? 'toggle' : null,
-            u.id === db.me.id ? 'Anda' : u.enabled ? 'Nonaktifkan' : 'Aktifkan',
+            u.id === db.me.id ? 'You' : u.enabled ? 'Deactivate' : 'Activate',
           ),
         ),
       )
     case 'Log':
       return table(
-        ['Waktu', 'Pelaksana', 'Aktivitas', 'Referensi'],
+        ['Time', 'User', 'Activity', 'Reference'],
         audit.map((a) =>
           row(a, [fmt(a.created, true), a.actor, a.action, a.entity], a.actor),
         ),
         [],
-        '500 aktivitas terbaru, waktu Indonesia barat.',
+        'Showing the 500 most recent events in Western Indonesia Time (WIB).',
       )
   }
 }

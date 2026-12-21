@@ -68,7 +68,10 @@ test('service and invoice history stay separate across plan and suspension chang
   saveCustomer(db, user, changed, c.id, '2025-01-05')
   assert.equal(byId(db, 'invoices', c.invoice).price, base.price)
   assert.equal(cycle(db, '2025-02-01').count, 0)
-  assert.throws(() => saveCustomer(db, user, changed, c.id), /berubah/)
+  assert.throws(
+    () => saveCustomer(db, user, changed, c.id),
+    /record has changed/,
+  )
 })
 test('a failed second record rolls back the entire registration', (t) => {
   const db = fixture(t)
@@ -81,7 +84,7 @@ test('a failed second record rolls back the entire registration', (t) => {
   for (const table of ['customers', 'invoices', 'audit', 'notices'])
     assert.equal(db.one('SELECT count(*) n FROM ' + table).n, 0)
 })
-test('janji and carryover never count as cash. A receipt is posted only once', (t) => {
+test('payment promises and carryover never count as cash. A receipt is posted only once', (t) => {
   const db = fixture(t)
   const { invoice } = saveCustomer(db, user, base)
   followup(db, invoice, user.name, { status: 'Janji', promised: localDate() })
@@ -89,7 +92,7 @@ test('janji and carryover never count as cash. A receipt is posted only once', (
   const p = { ...payment, invoice }
   assert.throws(
     () => manualPay(db, user.name, { ...p, amount: 1000 }),
-    /Nominal/,
+    /amount must match/,
   )
   assert.equal(db.one('SELECT count(*) n FROM ledger').n, 0)
   const { id } = db.tx(() => manualPay(db, user.name, p))
@@ -99,7 +102,7 @@ test('janji and carryover never count as cash. A receipt is posted only once', (
   )
   assert.throws(
     () => manualPay(db, user.name, { ...p, reference: 'new' }),
-    /dibayar/,
+    /already been paid/,
   )
   assert.equal(db.one('SELECT SUM(amount) n FROM ledger').n, base.price)
   assert.equal(
@@ -117,7 +120,7 @@ test('janji and carryover never count as cash. A receipt is posted only once', (
   )
   assert.throws(
     () => followup(db, invoice, user.name, { status: 'Janji' }),
-    /lunas/,
+    /already been paid/,
   )
 })
 test('one commission across billing periods, one payout and no double counting expenses', (t) => {
@@ -140,7 +143,7 @@ test('one commission across billing periods, one payout and no double counting e
   const pay = () =>
     db.tx(() => payout(db, user.name, id, { ...payment, reference: 'third' }))
   pay()
-  assert.throws(pay, /sudah/)
+  assert.throws(pay, /commission has already been paid/)
   cashEntry(db, user.name, {
     ...payment,
     reference: 'fourth',
@@ -164,7 +167,7 @@ test('sales registration waits for PSB and cannot self-award. Closing once creat
   const assign = { technician: 3, status: 'Diproses', revision: 1 }
   assert.throws(
     () => updateTicket(db, { ...user, role: 'Admin' }, ticket.id, assign),
-    /Akses/,
+    /Access denied/,
   )
   updateTicket(db, ops, ticket.id, assign)
   updateTicket(db, technician, ticket.id, {
@@ -182,7 +185,7 @@ test('sales registration waits for PSB and cannot self-award. Closing once creat
       }),
     )
   close()
-  assert.throws(close, /selesai/)
+  assert.throws(close, /already closed/)
   assert.equal(db.one('SELECT count(*) n FROM invoices').n, 1)
   assert.equal(db.one('SELECT ticket FROM reports').ticket, ticket.id)
   assert.equal(byId(db, 'customers', id).state, 'Aktif')
@@ -266,7 +269,7 @@ test('two corroborating samples trigger only one ticket. Ignore replay and stale
         status: 'Verifikasi',
         resolution: 'Selesai',
       }),
-    /laporan teknisi/,
+    /technician report/,
   )
 })
 test('sandbox checks server status, identity, nominal, currency and fraud before settlement', async (t) => {
@@ -347,4 +350,29 @@ test('invalid sandbox link fails closed and does not prevent retry', async (t) =
     ).url,
     url,
   )
+})
+
+test('system drafts use English without translating customer-entered names or plans', (t) => {
+  const db = fixture(t)
+  const { id, invoice } = saveCustomer(db, user, { ...base, plan: 'Rumah 25' })
+  const getDraft = (target) =>
+    db.one(
+      'SELECT message FROM notices WHERE target=? ORDER BY id DESC LIMIT 1',
+      target,
+    ).message
+  assert.match(getDraft('Pelanggan'), /^AryaNet invoice .*Rumah 25.*Due date/s)
+  createTicket(
+    db,
+    'Operator',
+    { kind: 'GGN', priority: 'Tinggi', title: 'Lampu merah', customer: id },
+    'Pelanggan',
+  )
+  assert.match(
+    getDraft('Teknis'),
+    /^Service issue .*Priority · High · New.*Technician · Unassigned.*Source · Customer/s,
+  )
+  assert.equal(db.one('SELECT title FROM tickets').title, 'Lampu merah')
+  manualPay(db, user.name, { invoice, ...payment })
+  assert.match(getDraft('Pelanggan'), /^Payment received .*Paid · /s)
+  assert.match(getDraft('Keuangan'), /^Payment confirmation /)
 })

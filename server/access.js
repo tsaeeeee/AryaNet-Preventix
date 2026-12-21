@@ -6,7 +6,7 @@ export function requireArea(db, u, id) {
   check(
     typeof id === 'string' &&
       db.one('SELECT 1 FROM customers WHERE id=? AND area=?', id, u.area),
-    'Pelanggan di luar penugasan',
+    'This customer is outside your assigned area',
     403,
   )
 }
@@ -23,7 +23,7 @@ export function requireTicket(db, u, id) {
           id,
           u.id,
         )
-  check(allowed, 'Tiket di luar penugasan', 403)
+  check(allowed, 'This ticket is outside your assignment', 403)
 }
 
 // Select only the data authorized for this account. Never serialize a shared
@@ -157,7 +157,7 @@ export function dashboard(db, me, period, routers) {
       )
       break
     default:
-      throw new Problem('Peran tidak diizinkan', 403)
+      throw new Problem('Role not allowed', 403)
   }
   return data
 }
@@ -172,21 +172,25 @@ export function recorded(db, u, entry) {
 export function reconcile(db, u, id) {
   const review = check(
     db.one('SELECT * FROM ledger_review WHERE entry=?', id),
-    'Identitas pencatat belum terverifikasi',
+    'The original recorder has not been verified',
     409,
   )
-  check(review.maker !== u.id, 'Pemeriksa harus berbeda dari pencatat', 403)
+  check(
+    review.maker !== u.id,
+    'Another Finance user must review this transaction',
+    403,
+  )
   check(
     db.run(
       'UPDATE ledger SET reconciled=? WHERE id=? AND reconciled IS NULL',
       now(),
       id,
     ).changes,
-    'Transaksi sudah diperiksa',
+    'This transaction has already been reconciled',
     409,
   )
   db.run('UPDATE ledger_review SET checker=? WHERE entry=?', u.id, id)
-  audit(db, actor(u), 'Rekonsiliasi', id)
+  audit(db, actor(u), 'Reconciled transaction', id)
 }
 export function requireCheckedReceipt(db, customer) {
   const commission = check(
@@ -198,7 +202,7 @@ export function requireCheckedReceipt(db, customer) {
         'SELECT 1 FROM ledger_review WHERE entry=? AND checker IS NOT NULL',
         commission.receipt,
       ),
-    'Rekonsiliasi penerimaan lebih dulu',
+    'Reconcile the payment first',
     409,
   )
 }

@@ -18,6 +18,8 @@ Untuk mengembangkan UI, biarkan backend demo berjalan dan jalankan `npm run dev`
 
 ## Hak akses dan skenario uji
 
+Antarmuka menggunakan bahasa Inggris dengan mata uang rupiah dan zona waktu Asia/Jakarta. Label Technician tetap menggunakan nilai internal `Teknisi`. Nilai status API, data pengguna dan riwayat lama tidak diterjemahkan di database.
+
 Server memilih data dan memeriksa setiap tindakan sesuai akun. Admin awal digunakan untuk menyiapkan akun uji lain. Gunakan satu identitas per orang dan dua petugas Finance yang berbeda.
 
 | Peran | Akses uji |
@@ -29,11 +31,11 @@ Server memilih data dan memeriksa setiap tindakan sesuai akun. Admin awal diguna
 | Teknisi | Buka tugas aktif yang ditugaskan kepadanya dan kirim laporan. Akses ke tiket berakhir saat ditutup atau dialihkan. |
 | Customer | Lihat layanan, tagihan dan status tiket dari satu ID pelanggan yang ditautkan. Buat laporan gangguan sendiri. Hanya untuk akun uji internal. |
 
-1. Masuk sebagai Admin. Di **Akun pengguna**, buat Sales, dua Finance, Teknisi dan NOCC dengan area `Area Uji`. Di **Katalog paket**, tambahkan paket atau gunakan salah satu dari empat paket demo. Ganti akun dengan tombol Keluar.
+1. Masuk sebagai Admin. Di **User accounts**, buat Sales, dua Finance, Teknisi dan NOCC dengan area `Area Uji`. Di **Plan catalog**, tambahkan paket atau gunakan salah satu dari empat paket demo. Ganti akun dengan tombol **Sign out**.
 2. Sales mendaftarkan pemasangan di `Area Uji`. Finance memeriksa tarif dan menetapkan komisi sebelum pembayaran pertama. Pastikan teknisi tanpa tugas belum melihat pelanggan.
-3. NOCC membuka PSB di **Tiket teknis** dan memilih teknisi. Nama area dan site harus cocok persis. Teknisi melaporkan tindakan dengan status **Verifikasi**. NOCC meninjau laporan dan menyelesaikan tiket. Periksa satu aktivasi, satu tagihan awal dan satu laporan.
-4. Finance mencatat pembayaran penuh dengan bukti unik. Pastikan akun yang sama tidak bisa menandai transaksi cocok. Finance kedua membandingkan bukti di **Arus kas** dan memilih **Tandai cocok**. Periksa bahwa pencairan komisi baru terbuka setelah itu. Cocokkan kas bersih dengan penerimaan dikurangi komisi.
-5. Admin memeriksa identitas dan ID layanan sebelum menautkan akun Customer uji. Masuk sebagai Customer, cek tagihan dan pilih **Tiket saya** untuk melaporkan gangguan. Pastikan tidak terlihat kontak pelanggan lain, catatan internal atau kendali kas.
+3. NOCC membuka PSB di **Service tickets** dan memilih teknisi. Nama area dan site harus cocok persis. Teknisi melaporkan tindakan dengan status **Awaiting review**. NOCC meninjau laporan dan menyelesaikan tiket. Periksa satu aktivasi, satu tagihan awal dan satu laporan.
+4. Finance mencatat pembayaran penuh dengan bukti unik. Pastikan akun yang sama tidak bisa menandai transaksi cocok. Finance kedua membandingkan bukti di **Cash flow** dan memilih **Mark as reconciled**. Periksa bahwa pencairan komisi baru terbuka setelah itu. Cocokkan kas bersih dengan penerimaan dikurangi komisi.
+5. Admin memeriksa identitas dan ID layanan sebelum menautkan akun Customer uji. Masuk sebagai Customer, cek tagihan dan pilih **My tickets** untuk melaporkan gangguan. Pastikan tidak terlihat kontak pelanggan lain, catatan internal atau kendali kas.
 6. Cabut sesi dari akun Admin dan periksa bahwa akun terkait harus masuk ulang. Jalankan `npm test` untuk pemeriksaan otomatis termasuk batas area, pengalihan tugas, pembayaran ganda, MFA, migrasi dan pratinjau.
 
 ## Aturan sementara untuk ditinjau AryaNet
@@ -44,7 +46,7 @@ Server memilih data dan memeriksa setiap tindakan sesuai akun. Admin awal diguna
 | Jadwal | Zona Asia/Jakarta. Dalam demo dan UAT, proses memeriksa pergantian hari setiap menit serta saat startup. Hanya bulan berjalan diterbitkan otomatis. Jika server mati sebulan penuh, riwayat yang terlewat perlu direkonsiliasi. |
 | Penagihan | Draf awal saat terbit, pengingat H−3, H, H+3 untuk tagihan terbuka pelanggan aktif. Janji bayar mengganti tanggal acuan pengingat. Carryover adalah label tindak lanjut pada tagihan asal. |
 | Keuangan | Pembayaran manual penuh dengan bukti yang diperiksa petugas. Belum ada cicilan, pembatalan, retur, pajak, atau prorata. Jangan masukkan pembayaran invoice lewat kas umum. Rekonsiliasi masih berupa pemeriksaan manual. |
-| Spreadsheet | Kolom awal CSV kas mengikuti NAME, VIA, A/N, DATE, AMOUNT, AREA. Petugas tunai ada di A/N. Pengeluaran bernilai negatif. Penyesuaian historis dan rumus khusus belum dimigrasikan. Tidak ada sinkronisasi dua arah. |
+| Spreadsheet | Kolom awal CSV kas mengikuti NAME, VIA, ACCOUNT HOLDER OR CASHIER, DATE, AMOUNT, AREA. Sesuaikan pemetaan yang memakai header lama A/N. Urutan kolom tetap sama. Pengeluaran bernilai negatif. Penyesuaian historis dan rumus khusus belum dimigrasikan. Tidak ada sinkronisasi dua arah. |
 | Komisi | Nilai tetap, sekali per pelanggan, setelah pelunasan pertama. Default nol. Finance menetapkan nominal dan sales sebelum pelunasan pertama. Pencairan memerlukan rekonsiliasi penerimaan dengan ID pemeriksa. |
 | Tiket | Satu tiket terbuka per jenis per pelanggan. PSB dari registrasi, GGN dari operator atau observasi, MTC untuk pemeliharaan. Status akhir perlu konfirmasi manusia. |
 | Notifikasi | Draf tersimpan di database dan bisa disalin. Draf teknis membatasi data pelanggan. Belum ada permintaan kirim ke BalesOtomatis atau WhatsApp. |
@@ -100,7 +102,7 @@ Cocokkan jumlah pelanggan, tagihan, pembayaran, komisi dan saldo kas per periode
 **Router.** Pada server persisten, tiga variabel opsional mengaktifkan konektor baca [Zabbix item.get](https://www.zabbix.com/documentation/current/en/manual/api/reference/item/get). Gunakan URL HTTPS ke `api_jsonrpc.php` pada `ZABBIX_URL`, token baca terbatas di `ZABBIX_TOKEN`, dan `ZABBIX_ROUTERS` berupa JSON. Contoh di bawah memakai ID ilustratif. Pilih uptime perangkat dalam detik dan **laju** RX/TX dalam bit per detik untuk antarmuka yang disepakati, bukan counter oktet kumulatif.
 
 ```json
-[{"name":"Gateway 01","site":"POP Utara","uptime":"101","rx":"102","tx":"103"}]
+[{"name":"Gateway 01","site":"North POP","uptime":"101","rx":"102","tx":"103"}]
 ```
 
 Konektor membaca hanya ID tersebut setiap 60 detik. Gunakan waktu terlama dari tiga item untuk menilai kesegaran. Data lebih dari 5 menit ditandai kedaluwarsa. Nilai yang hilang atau tidak didukung tidak diperlakukan sebagai nol.

@@ -1,3 +1,4 @@
+import { labelFor } from './labels.js'
 import { DatabaseSync } from 'node:sqlite'
 import { readFileSync } from 'node:fs'
 import { z } from 'zod'
@@ -8,7 +9,7 @@ import { promisify } from 'node:util'
 // foreign keys and password hashes. Old sessions must sign in again.
 function initialize(db, schema) {
   const version = db.prepare('PRAGMA user_version').get().user_version
-  if (version > 1) throw Error('Skema lebih baru dari aplikasi')
+  if (version > 1) throw Error('Database schema is newer than this application')
   const legacy =
     version === 0 &&
     db
@@ -35,7 +36,7 @@ function initialize(db, schema) {
     }
     db.exec(schema.slice(begin))
     if (db.prepare('PRAGMA foreign_key_check').get())
-      throw Error('Relasi data tidak konsisten')
+      throw Error('Inconsistent database references')
     db.exec('PRAGMA user_version=1; COMMIT')
   } catch (err) {
     db.exec('ROLLBACK')
@@ -78,7 +79,7 @@ export class Problem extends Error {
     this.status = status
   }
 }
-export function check(value, message = 'Data tidak ditemukan', status = 404) {
+export function check(value, message = 'Record not found', status = 404) {
   if (!value) throw new Problem(message, status)
   return value
 }
@@ -132,7 +133,7 @@ export const userInput = z.object({
   password: z.string().min(12).max(160),
 })
 const derive = promisify(scrypt)
-export async function addUser(db, input, actor = 'Sistem', confirm = () => {}) {
+export async function addUser(db, input, actor = 'System', confirm = () => {}) {
   const u = userInput.parse(input),
     salt = randomBytes(18).toString('hex')
   const hash = salt + ':' + (await derive(u.password, salt, 64)).toString('hex')
@@ -144,10 +145,10 @@ export async function addUser(db, input, actor = 'Sistem', confirm = () => {}) {
       check(
         u.customerRef &&
           db.one('SELECT 1 FROM customers WHERE id=?', u.customerRef),
-        'Pilih pelanggan terdaftar',
+        'Select a registered customer',
         422,
       )
-    if (noc) check(u.area, 'Area NOCC wajib diisi', 422)
+    if (noc) check(u.area, 'Select an area for this NOCC account', 422)
     const { lastInsertRowid: id } = db.run(
       'INSERT INTO users(name,email,role,hash,customerRef,area,site) VALUES (?,?,?,?,?,?,?)',
       u.name,
@@ -158,7 +159,7 @@ export async function addUser(db, input, actor = 'Sistem', confirm = () => {}) {
       noc ? u.area : null,
       noc ? u.site || null : null,
     )
-    audit(db, actor, 'Tambah akun ' + u.role, String(id))
+    audit(db, actor, 'Created account · ' + labelFor(u.role), String(id))
     return id
   })
 }

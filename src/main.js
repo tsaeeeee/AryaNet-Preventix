@@ -13,7 +13,6 @@ import {
   VAutocomplete,
 } from 'vuetify/components'
 import { aliases, mdi } from 'vuetify/iconsets/mdi-svg'
-import { id } from 'vuetify/locale'
 import App from './App.vue'
 import './style.css'
 const field = {
@@ -35,7 +34,7 @@ const kit = createVuetify({
     VAutocomplete,
   },
   icons: { defaultSet: 'mdi', aliases, sets: { mdi } },
-  locale: { locale: 'id', messages: { id } },
+  locale: { locale: 'en' },
   defaults: {
     VTextField: field,
     VSelect: field,

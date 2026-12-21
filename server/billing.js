@@ -1,3 +1,4 @@
+import { labelFor } from './labels.js'
 import { z } from 'zod'
 import {
   now,
@@ -40,13 +41,13 @@ export function issue(db, c, day, actor) {
     c.price,
     day,
   )
-  audit(db, actor, 'Terbitkan tagihan', id)
+  audit(db, actor, 'Issued invoice', id)
   notice(
     db,
     id,
     id,
     'Pelanggan',
-    'Tagihan AryaNet • ' +
+    'AryaNet invoice • ' +
       id +
       '\n' +
       c.plan +
@@ -54,12 +55,12 @@ export function issue(db, c, day, actor) {
       period +
       '\nTotal ' +
       rupiah(c.price) +
-      '\nJatuh tempo ' +
+      '\nDue date · ' +
       due,
   )
   return id
 }
-export function cycle(db, day = localDate(), actor = 'Penjadwal') {
+export function cycle(db, day = localDate(), actor = 'Scheduler') {
   let count = 0
   for (const c of db.all("SELECT * FROM customers WHERE state='Aktif'")) {
     if (issue(db, c, day, actor)) count++
@@ -76,12 +77,14 @@ export function cycle(db, day = localDate(), actor = 'Penjadwal') {
         i.id + ':remind:' + day,
         i.id,
         'Pelanggan',
-        'Pengingat pembayaran • ' +
+        'Payment reminder • ' +
           i.id +
           '\n' +
           rupiah(i.price) +
           ' · ' +
-          (i.promised ? 'Janji bayar ' + i.promised : 'Jatuh tempo ' + i.due),
+          (i.promised
+            ? 'Payment promised for ' + i.promised
+            : 'Due date · ' + i.due),
       )
   }
   return { count }
@@ -96,13 +99,13 @@ export function followup(db, id, actor, input) {
   byId(db, 'invoices', id)
   check(
     !db.one('SELECT 1 FROM ledger WHERE invoice=?', id),
-    'Tagihan sudah lunas',
+    'This invoice has already been paid',
     409,
   )
   if (status === 'Janji')
     check(
       promised && promised >= localDate(),
-      'Isi tanggal janji mulai hari ini',
+      'Choose today or a later date for the promised payment',
       400,
     )
   db.run(
@@ -114,7 +117,9 @@ export function followup(db, id, actor, input) {
   audit(
     db,
     actor,
-    'Tindak lanjut ' + status + (status === 'Janji' ? ' ' + promised : ''),
+    'Updated follow-up · ' +
+      labelFor(status) +
+      (status === 'Janji' ? ' ' + promised : ''),
     id,
   )
 }
@@ -132,7 +137,7 @@ export function manualPay(db, actor, input) {
       "SELECT 1 FROM checkout WHERE invoice=? AND status IN ('waiting','open')",
       data.invoice,
     ),
-    'Checkout sandbox masih terbuka',
+    'A sandbox checkout is still open',
     409,
   )
   return settle(db, actor, data)
@@ -148,20 +153,20 @@ export function settle(db, actor, p) {
         old.via === p.via &&
         old.account === p.account &&
         old.date === p.date,
-      'Tagihan sudah dibayar',
+      'This invoice has already been paid',
       409,
     )
     return { id: old.id, replayed: true }
   }
-  check(i.price === p.amount, 'Nominal harus sama dengan tagihan', 422)
+  check(i.price === p.amount, 'The amount must match the invoice total', 422)
   check(
     p.date >= i.issued && p.date <= localDate(),
-    'Tanggal pembayaran di luar rentang',
+    'Payment date must be between the issue date and today',
     422,
   )
   const id = next(db, 'PAY-' + p.date.replaceAll('-', ''))
   db.run(
-    "INSERT INTO ledger(id,invoice,date,via,account,amount,category,reference,verifiedBy) VALUES (?,?,?,?,?,?,'Langganan',?,?)",
+    "INSERT INTO ledger(id,invoice,date,via,account,amount,category,reference,verifiedBy) VALUES (?,?,?,?,?,?,'Subscription',?,?)",
     id,
     p.invoice,
     p.date,
@@ -186,23 +191,23 @@ export function settle(db, actor, p) {
       id,
     )
   }
-  audit(db, actor, 'Verifikasi pembayaran', id)
+  audit(db, actor, 'Recorded payment', id)
   notice(
     db,
     id,
     id,
     'Pelanggan',
-    'Pembayaran diterima • ' +
+    'Payment received • ' +
       id +
       '\n' +
       i.id +
       ' · ' +
       i.plan +
       '\n' +
-      p.via +
+      labelFor(p.via) +
       ' · ' +
       rupiah(i.price) +
-      '\nLunas · ' +
+      '\nPaid · ' +
       p.date,
   )
   notice(
@@ -210,10 +215,10 @@ export function settle(db, actor, p) {
     id + ':finance',
     id,
     'Keuangan',
-    'Konfirmasi pembayaran • ' +
+    'Payment confirmation • ' +
       i.id +
       '\n' +
-      p.via +
+      labelFor(p.via) +
       ' · ' +
       rupiah(i.price) +
       '\n' +
@@ -227,7 +232,11 @@ export function cashEntry(db, actor, input, commissionCustomer = null) {
   const p = detail
     .extend({ category: line, direction: z.enum(['Masuk', 'Keluar']) })
     .parse(input)
-  check(p.date <= localDate(), 'Tanggal transaksi belum tiba', 422)
+  check(
+    p.date <= localDate(),
+    'The transaction date cannot be in the future',
+    422,
+  )
   const id = next(db, 'KAS-' + p.date.replaceAll('-', ''))
   db.run(
     'INSERT INTO ledger(id,date,via,account,amount,category,reference,verifiedBy) VALUES(?,?,?,?,?,?,?,?)',
@@ -246,14 +255,18 @@ export function cashEntry(db, actor, input, commissionCustomer = null) {
       id,
       commissionCustomer,
     )
-  audit(db, actor, 'Kas ' + p.direction, id)
+  audit(db, actor, labelFor(p.direction), id)
   return { id }
 }
 export function payout(db, actor, id, input) {
   const c = check(db.one('SELECT * FROM commissions WHERE customer=?', id))
-  check(!c.payout, 'Komisi sudah dibayarkan', 409)
+  check(!c.payout, 'This commission has already been paid', 409)
   const paid = byId(db, 'ledger', c.receipt)
-  check(input.date >= paid.date, 'Tanggal mendahului penerimaan', 422)
+  check(
+    input.date >= paid.date,
+    'The payout date cannot precede the payment date',
+    422,
+  )
   return cashEntry(
     db,
     actor,
@@ -261,7 +274,7 @@ export function payout(db, actor, id, input) {
       ...input,
       amount: c.amount,
       direction: 'Keluar',
-      category: 'Komisi ' + id,
+      category: 'Commission ' + id,
     },
     id,
   )

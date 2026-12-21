@@ -10,7 +10,7 @@ import { seed } from './seed.js'
 export async function start(demo = false) {
   const mode = demo ? 'demo' : (process.env.PREVENTIX_MODE ?? 'preview')
   if (!demo && !['preview', 'uat'].includes(mode))
-    throw Error('PREVENTIX_MODE harus preview atau uat')
+    throw Error('PREVENTIX_MODE must be preview or uat')
   const readOnly = mode === 'preview'
   const host = demo ? '127.0.0.1' : process.env.HOST || '127.0.0.1'
   const secure =
@@ -19,21 +19,21 @@ export async function start(demo = false) {
       (host !== '127.0.0.1' && process.env.LOCAL_HTTP !== '1'))
   const keys = demo ? null : staffKeys(process.env.STAFF_TOTP_FILE)
   if (secure && !keys)
-    throw Error('Set STAFF_TOTP_FILE sebelum mengaktifkan akses bersama')
+    throw Error('Set STAFF_TOTP_FILE before enabling shared access')
   const port = Number(process.env.PORT || 8080)
   const key = demo ? process.env.MIDTRANS_SANDBOX_KEY || '' : ''
   if (key && !key.startsWith('SB-Mid-server-'))
-    throw Error('Gunakan Server Key Midtrans Sandbox saja.')
+    throw Error('Use a Midtrans Sandbox server key only.')
   if (!demo) mkdirSync('data', { recursive: true, mode: 0o700 })
   const db = database(demo ? ':memory:' : 'data/preventix.sqlite')
   if (demo) await seed(db)
   else if (!db.one('SELECT 1 FROM users')) {
     if (!process.env.ADMIN_EMAIL || !process.env.ADMIN_PASSWORD)
       throw Error(
-        'Set ADMIN_EMAIL dan ADMIN_PASSWORD (minimal 12 karakter) saat pertama kali menjalankan aplikasi.',
+        'Set ADMIN_EMAIL and ADMIN_PASSWORD (at least 12 characters) on first start.',
       )
     if (keys && !keys.has(process.env.ADMIN_EMAIL.toLowerCase()))
-      throw Error('Daftarkan MFA admin awal')
+      throw Error('Enroll the initial administrator in MFA')
     await addUser(db, {
       name: 'Administrator',
       role: 'Admin',
@@ -48,7 +48,7 @@ export async function start(demo = false) {
       .all("SELECT email FROM users WHERE enabled=1 AND role='Admin'")
       .some((row) => keys.has(row.email.toLowerCase()))
   )
-    throw Error('Tidak ada admin aktif dengan MFA')
+    throw Error('No active administrator has MFA configured')
   db.run('DELETE FROM sessions')
   const zabbix = routerCache(demo, demo ? null : parseConfig(process.env))
   const app = createApp(db, {
@@ -76,7 +76,7 @@ export async function start(demo = false) {
           "SELECT invoice FROM checkout WHERE status='open'",
         ))
           await refresh(db, invoice, key).catch(() =>
-            console.warn('Status sandbox belum tersedia', invoice),
+            console.warn('Sandbox status unavailable', invoice),
           )
       } finally {
         checking = false
@@ -87,7 +87,7 @@ export async function start(demo = false) {
   const timer = setInterval(
     () =>
       tick().catch(() =>
-        console.error('Siklus tertunda, mencoba lagi dalam satu menit'),
+        console.error('Billing cycle delayed. Retrying in one minute.'),
       ),
     60000,
   )

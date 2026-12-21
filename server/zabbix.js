@@ -16,19 +16,19 @@ export function parseConfig(env) {
       !url.search &&
       !url.hash &&
       url.pathname.endsWith('/api_jsonrpc.php'),
-    'Gunakan URL API Zabbix HTTPS tanpa kredensial',
+    'Use an HTTPS Zabbix API URL without credentials',
     422,
   )
-  check(env.ZABBIX_TOKEN?.length >= 16, 'Periksa token baca Zabbix', 422)
+  check(env.ZABBIX_TOKEN?.length >= 16, 'Check the Zabbix read token', 422)
   let routers
   try {
     routers = mapping.parse(JSON.parse(env.ZABBIX_ROUTERS))
   } catch {
-    throw Error('Periksa pemetaan ZABBIX_ROUTERS')
+    throw Error('Check the ZABBIX_ROUTERS mapping')
   }
   check(
     new Set(routers.map((r) => r.name)).size === routers.length,
-    'Nama router harus unik',
+    'Router names must be unique',
     422,
   )
   return { url: url.href, token: env.ZABBIX_TOKEN, routers }
@@ -58,11 +58,11 @@ export async function readRouters(config, send = fetch) {
       },
     }),
   })
-  check(response.ok, 'Zabbix tidak merespons', 502)
+  check(response.ok, 'Zabbix is not responding', 502)
   const result = await response.json()
   check(
     Array.isArray(result.result) && !result.error,
-    'Data Zabbix tidak tersedia',
+    'Zabbix data is unavailable',
     502,
   )
   const index = new Map(result.result.map((i) => [String(i.itemid), i]))
@@ -98,7 +98,7 @@ export function routerCache(demo, config) {
     ? [
         {
           name: 'Gateway 01',
-          site: 'POP Utara',
+          site: 'North POP',
           uptime: 2943805,
           rx: 481000000,
           tx: 85400000,
@@ -106,7 +106,7 @@ export function routerCache(demo, config) {
         },
         {
           name: 'Gateway 02',
-          site: 'POP Selatan',
+          site: 'South POP',
           uptime: 840504,
           rx: 352900000,
           tx: 65900000,
@@ -124,7 +124,7 @@ export function routerCache(demo, config) {
         rows = await readRouters(config)
       } catch {
         console.warn(
-          'Pembacaan Zabbix gagal. Periksa koneksi, token, dan hak akses item.',
+          'Unable to read Zabbix. Check connectivity, the token and item permissions.',
         )
       } finally {
         busy = false

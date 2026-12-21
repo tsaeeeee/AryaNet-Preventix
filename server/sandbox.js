@@ -6,7 +6,7 @@ import { settle } from './billing.js'
 
 // Only the test merchant and sandbox hosts are accepted. No customer PII is transmitted.
 async function request(key, url, body) {
-  check(key?.startsWith('SB-Mid-server-'), 'Midtrans Sandbox belum aktif', 503)
+  check(key?.startsWith('SB-Mid-server-'), 'Midtrans Sandbox is disabled', 503)
   const r = await fetch(url, {
     method: body ? 'POST' : 'GET',
     redirect: 'error',
@@ -18,7 +18,7 @@ async function request(key, url, body) {
     },
     body: body && JSON.stringify(body),
   })
-  check(r.ok, 'Permintaan ke sandbox gagal. Periksa status pesanan.', 502)
+  check(r.ok, 'Sandbox request failed. Check the order status.', 502)
   return r.json()
 }
 export async function checkout(db, user, id, key, send = request) {
@@ -26,12 +26,16 @@ export async function checkout(db, user, id, key, send = request) {
     const i = byId(db, 'invoices', id)
     check(
       !db.one('SELECT 1 FROM ledger WHERE invoice=?', id),
-      'Tagihan sudah lunas',
+      'This invoice has already been paid',
       409,
     )
     const old = db.one('SELECT * FROM checkout WHERE invoice=?', id)
     if (old && old.status === 'open') return old
-    check(old?.status !== 'waiting', 'Cek status pesanan sebelumnya', 409)
+    check(
+      old?.status !== 'waiting',
+      'Check the previous order status first',
+      409,
+    )
     const orderId = 'PX-' + randomUUID()
     db.run(
       "INSERT OR REPLACE INTO checkout VALUES(?,?,NULL,'waiting')",
@@ -43,7 +47,7 @@ export async function checkout(db, user, id, key, send = request) {
       orderId,
       user.id,
     )
-    audit(db, actor(user), 'Buat pesanan sandbox', id)
+    audit(db, actor(user), 'Created sandbox order', id)
     return { orderId, price: i.price }
   })
   if (url) return { url }
@@ -56,7 +60,7 @@ export async function checkout(db, user, id, key, send = request) {
     const redirect = new URL(result.redirect_url)
     check(
       redirect.origin === 'https://app.sandbox.midtrans.com',
-      'URL sandbox tidak valid',
+      'Invalid sandbox URL',
       502,
     )
     db.run(
@@ -88,7 +92,7 @@ export async function refresh(db, id, key, send = request) {
         r.currency === 'IDR' &&
         /^\d+(\.0+)?$/.test(r.gross_amount) &&
         Number(r.gross_amount) === i.price,
-      'Pesanan atau nominal tidak cocok',
+      'Order or amount mismatch',
       422,
     )
     const current = check(
@@ -111,7 +115,7 @@ export async function refresh(db, id, key, send = request) {
       ).slice(0, 10)
       check(
         z.iso.date().safeParse(date).success,
-        'Tanggal gateway tidak valid',
+        'Invalid payment gateway date',
         422,
       )
       const initiator = check(
@@ -119,7 +123,7 @@ export async function refresh(db, id, key, send = request) {
           'SELECT maker AS id FROM checkout_makers WHERE orderId=?',
           o.orderId,
         ),
-        'Pencatat sandbox tidak tersedia',
+        'Sandbox order creator not found',
         409,
       )
       const receipt = settle(db, 'Midtrans Sandbox', {

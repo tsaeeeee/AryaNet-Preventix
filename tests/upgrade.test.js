@@ -57,9 +57,12 @@ test('upgrade of v0.1 preserves references, disables old sessions, legacy entrie
   db.run(
     "INSERT INTO commissions(customer,sales,amount,receipt) VALUES('test',20,1000,'old')",
   )
-  assert.throws(() => requireCheckedReceipt(db, 'test'), /Rekonsiliasi/)
+  assert.throws(
+    () => requireCheckedReceipt(db, 'test'),
+    /Reconcile the payment/,
+  )
   db.run('UPDATE ledger SET reconciled=NULL')
-  assert.throws(() => reconcile(db, { id: 11 }, 'old'), /Identitas pencatat/)
+  assert.throws(() => reconcile(db, { id: 11 }, 'old'), /original recorder/)
   db.close()
   const reopened = database(path)
   assert.equal(reopened.one('SELECT count(*) n FROM users').n, 3)
@@ -97,7 +100,7 @@ test('shared access requires a private key file and enforces six-digit RFC 6238 
     false,
   )
   writeFileSync(path, JSON.stringify([row, { ...row, email: 'b@demo.test' }]))
-  assert.throws(() => staffKeys(path), /duplikat/)
+  assert.throws(() => staffKeys(path), /duplicate account/)
   chmodSync(path, 0o644)
-  assert.throws(() => staffKeys(path), /privat/)
+  assert.throws(() => staffKeys(path), /private MFA file/)
 })

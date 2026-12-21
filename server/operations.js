@@ -1,3 +1,4 @@
+import { labelFor } from './labels.js'
 import { z } from 'zod'
 import {
   now,
@@ -37,7 +38,7 @@ const subscriber = z.object({
 export function saveCustomer(db, user, input, id = null, day = localDate()) {
   check(
     user.role === 'Finance' || (user.role === 'Sales' && !id),
-    'Akses terbatas',
+    'Access denied',
     403,
   )
   const old = id ? byId(db, 'customers', id) : null
@@ -47,7 +48,7 @@ export function saveCustomer(db, user, input, id = null, day = localDate()) {
         'SELECT name,price FROM plans WHERE id=? AND enabled=1',
         z.number().int().positive().parse(input.planId),
       ),
-      'Paket tidak aktif',
+      'This plan is inactive',
       422,
     )
     input = {
@@ -67,19 +68,19 @@ export function saveCustomer(db, user, input, id = null, day = localDate()) {
         "SELECT 1 FROM users WHERE id=? AND role='Sales' AND enabled=1",
         c.sales,
       ),
-      'Sales tidak tersedia',
+      'Sales rep unavailable',
       422,
     )
-  if (c.commission) check(c.sales, 'Pilih sales terlebih dulu', 422)
+  if (c.commission) check(c.sales, 'Select a sales rep first', 422)
   if (old) {
     check(
       input.revision === old.revision,
-      'Data berubah, muat ulang halaman',
+      'This record has changed. Refresh the page.',
       409,
     )
     check(
       (old.state === 'Pemasangan') === (c.state === 'Pemasangan'),
-      'Selesaikan tiket PSB untuk mengaktifkan layanan',
+      'Complete the installation ticket to activate service',
       409,
     )
     check(
@@ -88,13 +89,13 @@ export function saveCustomer(db, user, input, id = null, day = localDate()) {
           'SELECT 1 FROM ledger l JOIN invoices i ON i.id=l.invoice WHERE i.customer=?',
           id,
         ),
-      'Sales dan komisi sudah dikunci sejak pembayaran pertama',
+      'The sales rep and commission are locked after the first payment',
       409,
     )
   } else
     check(
       ['Aktif', 'Pemasangan'].includes(c.state),
-      'Status awal tidak valid',
+      'Invalid initial service status',
       422,
     )
   const fields = [
@@ -131,7 +132,7 @@ export function saveCustomer(db, user, input, id = null, day = localDate()) {
   audit(
     db,
     user.name,
-    (old ? 'Perbarui' : 'Tambah') + ' pelanggan · ' + c.state,
+    (old ? 'Updated customer' : 'Added customer') + ' · ' + labelFor(c.state),
     id,
   )
   if (!old && c.state === 'Pemasangan')
@@ -141,7 +142,7 @@ export function saveCustomer(db, user, input, id = null, day = localDate()) {
       {
         kind: 'PSB',
         customer: id,
-        title: 'Pemasangan ' + c.plan,
+        title: 'Install ' + c.plan,
         priority: 'Normal',
       },
       'Registrasi',
@@ -151,9 +152,9 @@ export function saveCustomer(db, user, input, id = null, day = localDate()) {
 }
 function ticketNotice(db, t, c, tech) {
   const title = {
-    PSB: 'Pemasangan baru',
-    GGN: 'Gangguan',
-    MTC: 'Pemeliharaan',
+    PSB: 'New installation',
+    GGN: 'Service issue',
+    MTC: 'Maintenance',
   }[t.kind]
   notice(
     db,
@@ -167,15 +168,15 @@ function ticketNotice(db, t, c, tech) {
       c.id +
       ' · ' +
       c.area +
-      '\nPrioritas ' +
-      t.priority +
+      '\nPriority · ' +
+      labelFor(t.priority) +
       ' · ' +
-      t.status +
-      '\nTeknisi ' +
-      (tech || 'belum ditugaskan') +
-      '\nSumber ' +
-      t.source +
-      ' · Buka Preventix untuk detail',
+      labelFor(t.status) +
+      '\nTechnician · ' +
+      (tech || 'Unassigned') +
+      '\nSource · ' +
+      labelFor(t.source) +
+      ' · Open Preventix for details',
   )
 }
 export function createTicket(db, actor, input, source = 'Operator') {
@@ -190,7 +191,7 @@ export function createTicket(db, actor, input, source = 'Operator') {
   const c = byId(db, 'customers', p.customer)
   check(
     p.kind !== 'PSB' || source === 'Registrasi',
-    'PSB dibuat saat registrasi',
+    'Installation tickets are created during registration',
     422,
   )
   const id = next(db, p.kind + '-' + localDate().replaceAll('-', ''), 3)
@@ -205,7 +206,7 @@ export function createTicket(db, actor, input, source = 'Operator') {
     now(),
   )
   ticketNotice(db, byId(db, 'tickets', id), c)
-  audit(db, actor, 'Buka tiket · ' + source, id)
+  audit(db, actor, 'Opened ticket · ' + labelFor(source), id)
   return { id }
 }
 export function report(db, actor, input, ticket = null) {
@@ -228,15 +229,15 @@ export function report(db, actor, input, ticket = null) {
     p.category,
     p.details,
   )
-  audit(db, actor, 'Catat laporan teknis', id)
+  audit(db, actor, 'Added technical report', id)
   return { id }
 }
 export function updateTicket(db, user, id, input) {
-  check(['NOCC', 'Teknisi'].includes(user.role), 'Akses terbatas', 403)
+  check(['NOCC', 'Teknisi'].includes(user.role), 'Access denied', 403)
   const t = byId(db, 'tickets', id)
   const c = byId(db, 'customers', t.customer)
   if (user.role === 'NOCC')
-    check(c.area === user.area, 'Tiket di luar penugasan', 403)
+    check(c.area === user.area, 'This ticket is outside your assignment', 403)
   const p = z
     .object({
       status: z.enum(['Diproses', 'Menunggu', 'Verifikasi', 'Selesai']),
@@ -248,24 +249,24 @@ export function updateTicket(db, user, id, input) {
     .parse(input)
   check(
     !t.closed && p.revision === t.revision,
-    'Tiket berubah atau sudah selesai',
+    'This ticket has changed or is already closed',
     409,
   )
   const tech = byId(db, 'users', p.technician)
-  check(tech.enabled && tech.role === 'Teknisi', 'Pelaksana tidak valid', 422)
+  check(tech.enabled && tech.role === 'Teknisi', 'Invalid technician', 422)
   if (user.role === 'Teknisi')
     check(
       tech.id === user.id &&
         t.technician === user.id &&
         t.status !== 'Verifikasi',
-      'Tiket milik teknisi lain',
+      'This ticket is not available for you to edit',
       403,
     )
   const done = p.status === 'Selesai'
   if (p.status === 'Verifikasi') {
     check(
       user.role === 'Teknisi' && p.resolution && (t.kind !== 'GGN' || p.cause),
-      'Lengkapi laporan teknisi',
+      'Complete the technician report',
       422,
     )
   }
@@ -278,25 +279,25 @@ export function updateTicket(db, user, id, input) {
       user.role === 'NOCC' &&
         t.status === 'Verifikasi' &&
         t.technician === tech.id,
-      'Perlu verifikasi NOCC atas laporan teknisi',
+      'NOCC must review the technician report first',
       403,
     )
     p.cause = t.cause
     p.resolution = t.resolution
     check(
       p.resolution && (t.kind !== 'GGN' || p.cause),
-      'Lengkapi penyebab dan tindakan',
+      'Enter the root cause and work performed',
       422,
     )
     if (t.kind === 'PSB') {
-      check(c.state === 'Pemasangan', 'Status pelanggan sudah berubah', 409)
+      check(c.state === 'Pemasangan', 'The service status has changed', 409)
       db.run(
         "UPDATE customers SET state='Aktif',start=?,revision=revision+1 WHERE id=?",
         localDate(),
         c.id,
       )
       issue(db, byId(db, 'customers', c.id), localDate(), user.name)
-      audit(db, user.name, 'Aktivasi PSB', c.id)
+      audit(db, user.name, 'Activated service', c.id)
     }
     report(
       db,
@@ -319,7 +320,7 @@ export function updateTicket(db, user, id, input) {
     id,
   )
   ticketNotice(db, byId(db, 'tickets', id), c, tech.name)
-  audit(db, user.name, p.status + ' · ' + tech.name, id)
+  audit(db, user.name, labelFor(p.status) + ' · ' + tech.name, id)
   return { id }
 }
 
@@ -348,7 +349,7 @@ export function observe(db, input, actor = 'Monitor') {
   check(
     time <= Date.now() + 30000 &&
       (!m.lastInform || Date.parse(m.lastInform) <= time),
-    'Waktu sampel tidak valid',
+    'Invalid sample time',
     422,
   )
   if (prev && m.sampled <= prev.sampled) return { ignored: true }
@@ -393,7 +394,7 @@ export function observe(db, input, actor = 'Monitor') {
         actor,
         {
           customer: c.id,
-          title: 'Sesi PPPoE terputus dan sinyal optik hilang',
+          title: 'PPPoE offline and optical signal lost',
           kind: 'GGN',
           priority: 'Tinggi',
         },

@@ -31,9 +31,7 @@ export function staffKeys(path) {
     (file.mode & 0o077) !== 0 ||
     actual.startsWith(resolve('dist') + sep)
   )
-    throw Error(
-      'Gunakan berkas MFA privat di luar dist dengan akses hanya pemilik',
-    )
+    throw Error('Use a private MFA file outside dist with owner-only access')
   try {
     const raw = JSON.parse(readFileSync(actual, 'utf8'))
     if (!Array.isArray(raw) || !raw.length) throw Error()
@@ -52,7 +50,7 @@ export function staffKeys(path) {
     }
     return keys
   } catch {
-    throw Error('Berkas MFA tidak valid atau terdapat akun/kunci duplikat')
+    throw Error('Invalid MFA file or duplicate account or key')
   }
 }
 
