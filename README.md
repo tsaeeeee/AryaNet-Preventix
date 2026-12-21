@@ -16,6 +16,25 @@ Buka [Preventix lokal](http://127.0.0.1:8080). Masuk dengan `admin@demo.test` da
 
 Untuk mengembangkan UI, biarkan backend demo berjalan dan jalankan `npm run dev` pada terminal kedua. Vite meneruskan `/api` ke backend lokal pada port 8080. Build menggunakan Vue, Vuetify, ikon Lucide, dan font lokal Plus Jakarta Sans. Aplikasi tidak memuat aset dari CDN.
 
+## Demo persisten di metrotech-dev-2117
+
+Gunakan akun Linux biasa, kunci deploy SSH read-only khusus repo ini, branch `feature/secure-access-uat`, Docker Engine lokal dan Compose dengan dukungan `up --wait`. Buat checkout privat di `/opt/aryanet-preventix` dengan remote `git@github.com:tsaeeeee/AryaNet-Preventix.git`. Jalankan dari checkout yang bersih.
+
+```sh
+cd /opt/aryanet-preventix
+git fetch origin
+git pull --ff-only origin feature/secure-access-uat
+bash deploy/dev2117.sh
+```
+
+Gunakan hanya `compose.dev2117.yaml` melalui skrip ini. Proyek memiliki satu service dengan batas runtime 0,5 CPU dan 512 MiB. Build memerlukan ruang dan memori tambahan. Skrip memeriksa hostname, port, checkout, dan resource sebelum build. Skrip memakai commit Git yang sudah diambil, tanpa file lokal atau konfigurasi integrasi. Tunggu `PREVENTIX_DEV_2117_OK`. Jalankan `bash deploy/dev2117.sh status` untuk melihat status atau `bash deploy/dev2117.sh stop` untuk menghentikan demo.
+
+Gunakan SSH port forwarding ke `127.0.0.1:18092` di VM, lalu buka [Preventix](http://127.0.0.1:18092) di komputer sendiri. Demo ini menggunakan HTTP lokal tanpa MFA. Jangan tambahkan domain, reverse proxy publik, data asli, atau kredensial provider. Hanya untuk pengujian internal oleh pemegang akun SSH. Untuk akses bersama, gunakan konfigurasi HTTPS dan MFA terpisah.
+
+Login acak untuk tujuh akun disimpan di `~/.local/share/aryanet-preventix-2117/accounts.txt` dengan akses khusus pemilik. Baca hanya di terminal privat. Pilih `finance@demo.test` untuk dashboard keuangan dan `checker@demo.test` untuk pemeriksaan kedua. Jangan kirim file itu bersama log. Data dibuat satu kali dari 96 pelanggan sintetis. Tagihan contoh mengikuti tanggal inisialisasi tanpa siklus otomatis berikutnya.
+
+Saat upgrade, skrip membangun image lebih dulu, menghentikan hanya Preventix, dan menjalankan versi baru dengan salinan database. Jika pemeriksaan awal gagal, skrip mencoba menjalankan kembali versi lama beserta datanya. `active.env` menunjuk direktori aktif. Salinan lama dan image lama tetap di VM untuk pemulihan. Pantau ruang disk secara berkala. Backup tersebut berada pada VM yang sama.
+
 ## Hak akses dan skenario uji
 
 Antarmuka menggunakan bahasa Inggris dengan mata uang rupiah dan zona waktu Asia/Jakarta. Label Technician tetap menggunakan nilai internal `Teknisi`. Nilai status API, data pengguna dan riwayat lama tidak diterjemahkan di database.

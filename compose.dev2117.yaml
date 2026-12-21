@@ -1,0 +1,43 @@
+# Standalone dev project. Do not combine this with compose.yaml.
+name: aryanet-preventix-2117
+services:
+  preventix:
+    image: aryanet-preventix-2117:${DEV_TAG:?Run deploy/dev2117.sh}
+    build: .
+    pull_policy: never
+    command: ["node", "server/dev2117.js", "serve"]
+    labels:
+      id.aryanet.preventix.instance: "synthetic-2117"
+    user: "${DEV_UID:?Missing uid}:${DEV_GID:?Missing gid}"
+    environment:
+      PREVENTIX_MODE: demo-2117
+    ports:
+      - "127.0.0.1:18092:8080"
+    volumes:
+      - type: bind
+        source: ${DEV_DATA:?Missing data directory}
+        target: /app/data
+        bind:
+          create_host_path: false
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+    security_opt:
+      - no-new-privileges:true
+    cpus: 0.50
+    mem_limit: 512m
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/api/auth-info').then(async r=>{if(!r.ok || (await r.json()).staffMfa!==false)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      start_period: 15s
+      retries: 4

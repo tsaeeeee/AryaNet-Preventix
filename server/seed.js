@@ -8,8 +8,8 @@ import {
 } from './operations.js'
 import { manualPay, cashEntry } from './billing.js'
 
-export async function seed(db) {
-  const password = randomBytes(12).toString('base64url')
+export async function seed(db, credentials = null) {
+  const password = credentials ? null : randomBytes(12).toString('base64url')
   for (const [name, role] of [
     ['Nara Putri', 'Admin'],
     ['Sinta Laras', 'Sales'],
@@ -20,9 +20,16 @@ export async function seed(db) {
       name,
       role,
       email: role.toLowerCase() + '@demo.test',
-      password: role === 'Admin' ? password : randomBytes(32).toString('hex'),
+      password: credentials
+        ? credentials.get(role.toLowerCase() + '@demo.test')
+        : role === 'Admin'
+          ? password
+          : randomBytes(32).toString('hex'),
     })
-  console.log('Local demo with synthetic data • admin@demo.test • ' + password)
+  if (!credentials)
+    console.log(
+      'Local demo with synthetic data • admin@demo.test • ' + password,
+    )
   for (const [plan, price] of [
     ['Home 20 Mbps', 125000],
     ['Home 35 Mbps', 175000],
