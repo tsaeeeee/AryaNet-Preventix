@@ -8,11 +8,14 @@
 :root,
 .v-theme--light {
   --ink: #19263b;
-  --dim: #667489;
+  --dim: #5c6b80;
   --paper: #fff;
-  --ground: #f5f7fa;
-  --line: #e1e6ed;
-  --soft: #f8f9fb;
+  --ground: #f1f4f8;
+  --soft: #f6f8fb;
+  --control: #edf1f6;
+  --hover: #e5ebf2;
+  --focus: #ffe6d5;
+  --track: #e1e7ef;
   --accent: #b6440b;
   --pos: #09775c;
   --neg: #b13843;
@@ -25,9 +28,12 @@
   --ink: #e9eff8;
   --dim: #a1b0c4;
   --paper: #172235;
-  --ground: #101929;
-  --line: #2c3a4f;
-  --soft: #1c2a40;
+  --ground: #0e1727;
+  --soft: #1b293e;
+  --control: #22334b;
+  --hover: #2b405b;
+  --focus: #4c322b;
+  --track: #314159;
   --accent: #ffa372;
   --pos: #50dcb7;
   --neg: #ff94a0;
@@ -84,11 +90,6 @@ button:disabled {
   opacity: 0.42;
   cursor: default;
 }
-button:focus-visible,
-a:focus-visible {
-  outline: 2px solid #fd8345;
-  outline-offset: 2px;
-}
 svg {
   flex-shrink: 0;
   vertical-align: middle;
@@ -114,8 +115,51 @@ svg {
   font-size: 13px !important;
   line-height: 1.4 !important;
 }
-.v-field__outline {
-  --v-field-border-opacity: 0.24;
+.v-field--variant-solo {
+  background: var(--control);
+  color: var(--ink);
+}
+.v-field .v-field-label {
+  opacity: 1;
+  color: var(--dim);
+}
+.v-field .v-field-label--floating {
+  font-size: 11px !important;
+  font-weight: 600;
+}
+.v-field--variant-solo:hover:not(.v-field--disabled),
+.search:hover,
+.filter:hover,
+.secondary-action:hover:not(:disabled) {
+  background: var(--hover);
+}
+.v-field--variant-solo.v-field--focused:not(.v-field--disabled),
+.search:focus-within,
+.filter:focus-within {
+  background: var(--focus);
+  caret-color: var(--accent);
+}
+.v-field--focused .v-field-label,
+.search:focus-within svg,
+.filter:focus-within svg {
+  color: var(--accent);
+  font-weight: 700;
+}
+.v-field--variant-solo.v-field--error {
+  background: color-mix(in srgb, var(--neg) 12%, var(--paper));
+}
+.v-field--error .v-field-label {
+  color: var(--neg);
+}
+.v-menu > .v-overlay__content > .v-list {
+  background: var(--paper);
+  color: var(--ink);
+  border-radius: 12px;
+  box-shadow: 0 10px 32px #07132724;
+}
+.v-checkbox .v-selection-control--focus-visible {
+  border-radius: 8px;
+  background: var(--focus);
 }
 .v-overlay__scrim {
   background: #0d1523 !important;
@@ -282,7 +326,7 @@ small {
   font-style: normal;
 }
 .profile {
-  border-top: 1px solid #2b3a50;
+  background: #15263e;
   padding: 19px 16px;
   font-size: 13px;
   font-weight: 600;
@@ -319,7 +363,6 @@ main {
 .top {
   background: var(--paper);
   height: 61px;
-  border-bottom: 1px solid var(--line);
   padding: 0 30px 0 23px;
   color: var(--dim);
   gap: 12px;
@@ -367,53 +410,55 @@ main {
   padding: 26px 32px 42px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 19px;
+  --gap: 19px;
+  gap: var(--gap);
 }
 .heading {
   margin: 1px 0 4px;
 }
 .month,
-.outline,
+.secondary-action,
 .filter,
 .search {
-  background: var(--paper);
-  border: 1px solid var(--line);
+  background: var(--control);
   border-radius: 9px;
   font-size: 12px;
   font-weight: 620;
   min-height: 38px;
 }
 .month {
+  background: var(--paper);
   padding: 0 2px;
   gap: 2px;
 }
 .month-label {
   min-width: 136px;
+  min-height: 32px;
+  border-radius: 7px;
   justify-content: center;
   gap: 8px;
 }
 .month-label svg {
   color: var(--dim);
 }
-.panel {
+.panel,
+.metrics button,
+.stats > div {
   background: var(--paper);
-  border: 1px solid var(--line);
   border-radius: 13px;
-  box-shadow: 0 2px 3px #0c284004;
+  box-shadow: 0 5px 18px #0c284007;
+}
+.panel {
   overflow: hidden;
 }
 .metrics {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  padding: 21px 0;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--gap);
 }
 .metrics button {
   text-align: left;
-  padding: 0 12%;
-  border-right: 1px solid var(--line);
-}
-.metrics button:last-child {
-  border: 0;
+  padding: 21px 8%;
 }
 .metrics button:hover strong {
   color: var(--accent);
@@ -437,7 +482,7 @@ main {
 .overview-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.85fr) minmax(307px, 1fr);
-  gap: 19px;
+  gap: var(--gap);
 }
 .chart,
 .channels {
@@ -465,7 +510,7 @@ main {
 .track {
   height: 7px;
   border-radius: 4px;
-  background: var(--line);
+  background: var(--track);
   margin: 14px 0;
 }
 .track i {
@@ -479,9 +524,6 @@ main {
   font-size: 12px;
   font-weight: 650;
 }
-.method + .method {
-  border-top: 1px solid var(--line);
-}
 .method:last-child {
   padding-bottom: 0;
 }
@@ -494,8 +536,7 @@ main {
   font-size: 13px;
 }
 .method-icon {
-  border: 1px solid var(--line);
-  background: var(--soft);
+  background: var(--control);
   width: 32px;
   height: 32px;
   display: grid;
@@ -511,8 +552,6 @@ main {
 }
 .gridline {
   position: absolute;
-  width: 100%;
-  border-top: 1px dashed var(--line);
   pointer-events: none;
 }
 .gridline i {
@@ -611,7 +650,6 @@ table {
 th,
 td {
   padding: 13px 18px;
-  border-top: 1px solid var(--line);
   max-width: 318px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -623,7 +661,7 @@ td:first-child {
 th {
   padding-top: 11px;
   padding-bottom: 11px;
-  background: var(--soft);
+  background: var(--control);
   color: var(--dim);
   font-weight: 620;
   font-size: 11px;
@@ -641,8 +679,12 @@ td small {
 tbody tr:not(.inert) {
   cursor: pointer;
 }
-tbody tr:not(.inert):hover {
+tbody tr:nth-child(even) {
   background: var(--soft);
+}
+tbody tr:not(.inert):hover,
+tbody tr:focus-within {
+  background: var(--hover);
 }
 .tag {
   display: inline-flex;
@@ -661,23 +703,20 @@ tbody tr:not(.inert):hover {
   text-align: center;
 }
 .stats {
-  padding: 18px 0;
+  align-items: stretch;
+  gap: var(--gap);
 }
 .stats > div {
   flex: 1;
   text-align: left;
-  padding: 0 24px;
-  border-right: 1px solid var(--line);
-}
-.stats > div:last-child {
-  border: 0;
+  padding: 18px 22px;
 }
 .stats b {
   display: block;
   font-size: 18px;
   margin-top: 6px;
 }
-.outline,
+.secondary-action,
 .search,
 .filter {
   padding: 0 12px;
@@ -694,17 +733,14 @@ tbody tr:not(.inert):hover {
   outline: none;
   min-width: 0;
 }
-.search:focus-within,
-.filter:focus-within {
-  border-color: var(--accent);
+.search input::placeholder {
+  color: var(--dim);
+  opacity: 1;
 }
 .filter select {
   appearance: auto;
   outline: none;
   max-width: 180px;
-}
-.outline:hover {
-  background: var(--soft);
 }
 .note {
   color: var(--dim);
@@ -717,7 +753,6 @@ tbody tr:not(.inert):hover {
 .pager {
   justify-content: flex-end;
   padding: 11px 17px;
-  border-top: 1px solid var(--line);
 }
 .modal {
   display: flex;
@@ -733,14 +768,12 @@ tbody tr:not(.inert):hover {
 .modal header,
 .modal footer {
   padding: 15px 23px;
-  border-bottom: 1px solid var(--line);
 }
 .modal footer {
   display: flex;
   gap: 9px;
   justify-content: flex-end;
-  border: 0;
-  border-top: 1px solid var(--line);
+  background: var(--soft);
 }
 .modal .body,
 .sign form {
@@ -750,7 +783,7 @@ tbody tr:not(.inert):hover {
 }
 .modal .body {
   overflow: auto;
-  padding: 24px;
+  padding: 8px 24px 24px;
 }
 .modal p {
   line-height: 1.6;
@@ -761,6 +794,9 @@ tbody tr:not(.inert):hover {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 17px;
   border: none;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
 }
 .wide {
   grid-column: 1/-1;
@@ -771,7 +807,6 @@ tbody tr:not(.inert):hover {
 .invoice,
 .message {
   background: var(--soft);
-  border: 1px solid var(--line);
   border-radius: 10px;
   padding: 20px;
   font-size: 13px;
@@ -780,8 +815,8 @@ tbody tr:not(.inert):hover {
   margin: 20px 0 4px;
 }
 .invoice .row:last-of-type {
-  border-top: 1px dashed var(--line);
-  padding: 14px 0;
+  font-size: 15px;
+  padding: 4px 0 14px;
 }
 dl {
   display: grid;
@@ -868,6 +903,45 @@ dd {
 .shade {
   display: none;
 }
+/* Use filled keyboard focus states, retaining system cues in high contrast. */
+@media (forced-colors: none) {
+  .v-btn::after,
+  .v-list-item::after {
+    content: none;
+  }
+  button:focus-visible,
+  a:focus-visible {
+    outline: none;
+    background: var(--focus);
+    color: var(--accent);
+  }
+  .icon:focus-visible,
+  .secondary-action:focus-visible,
+  .v-btn:focus-visible,
+  .v-list-item:focus-visible,
+  .v-list-item--focus-visible {
+    background: var(--ink);
+    color: var(--paper);
+  }
+  .sidebar nav button:focus-visible,
+  .sidebar .icon:focus-visible {
+    background: #ffb188;
+    color: #101e32;
+  }
+  .sidebar nav button:focus-visible svg {
+    color: inherit;
+  }
+  .v-btn.bg-primary:focus-visible {
+    background-color: var(--ink) !important;
+    color: var(--paper) !important;
+  }
+  .metrics button:focus-visible {
+    background: var(--focus);
+  }
+  .text-link:focus-visible {
+    text-decoration: underline;
+  }
+}
 @media (min-width: 961px) {
   .tight.preventix {
     --side: 74px;
@@ -899,13 +973,9 @@ dd {
   }
   .page {
     padding: 22px;
-    gap: 15px;
-  }
-  .metrics button {
-    padding: 0 8%;
+    --gap: 15px;
   }
   .overview-grid {
-    gap: 15px;
     grid-template-columns: 1.5fr minmax(272px, 1fr);
   }
   .chart,
@@ -957,7 +1027,7 @@ dd {
 @media (max-width: 730px) {
   .page {
     padding: 16px 14px 32px;
-    gap: 13px;
+    --gap: 13px;
   }
   .top {
     height: 54px;
@@ -975,17 +1045,10 @@ dd {
   }
   .metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    padding: 0;
+    gap: 10px;
   }
   .metrics button {
-    padding: 15px;
-    border-bottom: 1px solid var(--line);
-  }
-  .metrics button:nth-child(even) {
-    border-right: none;
-  }
-  .metrics button:nth-child(n + 3) {
-    border-bottom: none;
+    padding: 14px 12px;
   }
   .metrics .row {
     font-size: 12px;
@@ -1038,11 +1101,12 @@ dd {
     max-width: none;
   }
   .stats {
-    gap: 0;
+    gap: 10px;
     flex-wrap: wrap;
   }
   .stats > div {
-    padding: 0 10px;
+    padding: 12px;
+    flex: 1 1 130px;
   }
   .stats small {
     font-size: 10px;
@@ -1055,7 +1119,7 @@ dd {
     margin: 10px !important;
   }
   .modal .body {
-    padding: 18px 15px;
+    padding: 6px 15px 18px;
   }
   .modal header,
   .modal footer {

@@ -344,12 +344,12 @@ async function submit(endpoint = path[k]) {
             <small v-if="db.demo">DEMO • Test document</small>
           </article>
           <div class="row wrap no-print">
-            <button class="outline row" type="button" @click="print">
+            <button class="secondary-action row" type="button" @click="print">
               <Printer :size="15" />Print
             </button>
             <template v-if="fin && !db.readOnly && !r.payment">
               <button
-                class="outline"
+                class="secondary-action"
                 type="button"
                 @click="emit('open', 'followup', r)"
               >
@@ -357,7 +357,7 @@ async function submit(endpoint = path[k]) {
               </button>
               <button
                 v-if="db.demo && !terminal"
-                class="outline"
+                class="secondary-action"
                 type="button"
                 @click="emit('open', 'simulate', r)"
               >
@@ -365,7 +365,7 @@ async function submit(endpoint = path[k]) {
               </button>
               <button
                 v-if="db.sandbox && !terminal"
-                class="outline"
+                class="secondary-action"
                 type="button"
                 :disabled="busy"
                 @click="submit('checkout/' + r.id)"
@@ -377,12 +377,12 @@ async function submit(endpoint = path[k]) {
                 :href="r.url"
                 target="_blank"
                 rel="noreferrer"
-                class="outline row"
+                class="secondary-action row"
                 >Open sandbox <ExternalLink :size="14"
               /></a>
               <button
                 v-if="terminal"
-                class="outline"
+                class="secondary-action"
                 type="button"
                 @click="submit('refresh/' + r.id)"
                 :disabled="busy"
@@ -714,7 +714,7 @@ async function submit(endpoint = path[k]) {
             sent</small
           >
           <p class="pre message">{{ r.message }}</p>
-          <button type="button" class="outline row" @click="copy">
+          <button type="button" class="secondary-action row" @click="copy">
             <Copy :size="16" />{{ copied ? 'Copied' : 'Copy text' }}
           </button>
         </template>
@@ -801,7 +801,7 @@ async function submit(endpoint = path[k]) {
             <button
               v-if="r.enabled && !db.readOnly"
               type="button"
-              class="outline"
+              class="secondary-action"
               :disabled="busy"
               @click="submit('users/' + r.id + '/revoke')"
             >

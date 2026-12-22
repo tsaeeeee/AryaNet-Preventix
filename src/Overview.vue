@@ -100,7 +100,7 @@ const compact = (n) =>
   }).format(n)
 </script>
 <template>
-  <div class="metrics panel">
+  <div class="metrics">
     <button v-for="c of stats.cards" :key="c.title" @click="emit('go', c.dest)">
       <span class="row muted"
         ><component :is="c.icon" :class="c.accent" :size="18" />
