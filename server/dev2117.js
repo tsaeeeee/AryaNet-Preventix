@@ -12,6 +12,7 @@ import { createApp } from './app.js'
 import { seed } from './seed.js'
 import { cycle } from './billing.js'
 import { routerCache } from './zabbix.js'
+import { demoHttps } from './demo-https.js'
 
 // Separate from both the in-memory demo and the shared UAT entry point.
 const file = 'synthetic.sqlite'
@@ -79,7 +80,7 @@ export async function initializeDemo(dir, text) {
   }
 }
 
-export function openDemo(dir) {
+export function openDemo(dir, direct = null) {
   const path = join(dir, file)
   const probe = new DatabaseSync(path, { readOnly: true })
   try {
@@ -93,12 +94,17 @@ export function openDemo(dir) {
   }
   const db = database(path)
   db.run('DELETE FROM sessions')
-  const app = createApp(db, {
-    demo: true,
-    secure: false,
-    routers: routerCache(true, null).rows,
-  })
-  return { app, db }
+  const options = { demo: true, routers: routerCache(true, null).rows }
+  try {
+    const app = createApp(db, { ...options, secure: false })
+    const https = direct
+      ? demoHttps(createApp(db, { ...options, secure: true }), direct)
+      : null
+    return { app, db, https }
+  } catch (err) {
+    db.close()
+    throw err
+  }
 }
 
 if (import.meta.main) {
@@ -113,11 +119,25 @@ if (import.meta.main) {
   if (process.argv[2] === 'init')
     await initializeDemo('data', readFileSync(0, 'utf8'))
   else if (process.argv[2] === 'serve') {
-    const { db, app } = openDemo('data')
+    const { DEV_WEB_IP: host, DEV_CLIENT_IP: client } = process.env
+    const { db, app, https } = openDemo(
+      'data',
+      host !== undefined || client !== undefined
+        ? { host, client, directory: '/run/preventix-tls' }
+        : null,
+    )
+    https?.listen(8443, '0.0.0.0')
     const server = app.listen(8080, '0.0.0.0', () =>
       console.log('Synthetic demo ready'),
     )
-    const stop = () => server.close(() => db.close())
+    const stop = () => {
+      const listeners = https ? [server, https] : [server]
+      let remaining = listeners.length
+      for (const listener of listeners)
+        listener.close(() => {
+          if (--remaining === 0) db.close()
+        })
+    }
     process.once('SIGINT', stop)
     process.once('SIGTERM', stop)
   } else throw Error('Use init or serve')

@@ -1,0 +1,15 @@
+# Only loaded for the explicit direct IP configuration. Keep 8080 on loopback.
+services:
+  preventix:
+    ports:
+      - "${DEV_BIND_IP:?Set the VM address}:18443:8443"
+    environment:
+      DEV_WEB_IP: ${DEV_WEB_IP:?Set the browser address}
+      DEV_CLIENT_IP: ${DEV_CLIENT_IP:?Set one client IP}
+    volumes:
+      - type: bind
+        source: ${DEV_HTTPS_DIR:?Set the TLS directory}
+        target: /run/preventix-tls
+        read_only: true
+        bind:
+          create_host_path: false

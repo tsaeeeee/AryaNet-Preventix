@@ -9,7 +9,8 @@ cd "$(dirname "$0")/.."
 project=aryanet-preventix-2117
 state="$HOME/.local/share/$project"
 action=${1:-deploy}
-case "$action" in deploy|status|stop) ;; *) fail "Use deploy, status or stop." ;; esac
+case "$action" in deploy|direct|local|status|stop) ;; *) fail "Use deploy, direct, local, status or stop." ;; esac
+source deploy/direct2117.sh
 for tool in git docker curl flock ss openssl tar sha256sum; do command -v "$tool" >/dev/null || fail "Missing $tool"; done
 [[ ! -L $state ]] || fail "Unexpected state directory link"
 mkdir -p "$state"
@@ -19,6 +20,7 @@ exec 9>"$state/lock"
 flock -n 9 || fail "Another Preventix operation is in progress"
 
 unset DEV_TAG DEV_IMAGE DEV_APP DEV_DATA DEV_UID DEV_GID COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES
+unset DEV_BIND_IP DEV_WEB_IP DEV_CLIENT_IP DEV_HTTPS_DIR
 unset DOCKER_CONTEXT DOCKER_HOST DOCKER_TLS_VERIFY DOCKER_CERT_PATH
 engine=(docker --host unix:///var/run/docker.sock)
 if ! "${engine[@]}" info >/dev/null 2>&1; then
@@ -29,7 +31,9 @@ dk() { "${engine[@]}" "$@"; }
 dc() {
   local config=$1
   shift
-  dk compose --env-file "$config" -p "$project" -f compose.dev2117.yaml "$@"
+  local files=(-f compose.dev2117.yaml)
+  if grep -q '^DEV_BIND_IP=' "$config"; then files+=(-f compose.dev2117.direct.yaml); fi
+  dk compose --env-file "$config" -p "$project" "${files[@]}" "$@"
 }
 dk compose version
 active="$state/active.env"
@@ -40,9 +44,9 @@ if [[ -n $container ]]; then
   label=$(dk inspect -f '{{index .Config.Labels "id.aryanet.preventix.instance"}}' "$container")
   [[ $label == synthetic-2117 ]] || fail "Unrecognized container, leaving it untouched"
 fi
-if [[ $action != deploy ]]; then
+if [[ $action == status || $action == stop ]]; then
   [[ -n $container ]] || fail "No managed demo container found"
-  if [[ $action == status ]]; then dc "$active" ps -a; else dc "$active" stop preventix; fi
+  if [[ $action == status ]]; then dc "$active" ps -a; show_access; else dc "$active" stop preventix; fi
   exit 0
 fi
 
@@ -61,6 +65,8 @@ if [[ -n $listeners || -n $published ]]; then
   [[ -z $listeners || $(awk '{print $4}' <<<"$listeners" | sort -u) == 127.0.0.1:18092 ]] || fail "Conflicting listener on 18092"
 fi
 
+select_access "$@"
+
 check_memory() {
   local available
   available=$(awk '/^MemAvailable:/ {print int($2/1024)}' /proc/meminfo)
@@ -75,19 +81,20 @@ verify() {
   [[ -n $id && $(dk port "$id" 8080/tcp) == 127.0.0.1:18092 ]] || return 1
   curl --noproxy '*' -fsS --max-time 5 http://127.0.0.1:18092/ | grep -q 'id="app"' || return 1
   code=$(curl --noproxy '*' -sS -o /dev/null --max-time 5 -w '%{http_code}' http://127.0.0.1:18092/api/state) || return 1
-  [[ $code == 401 ]]
+  [[ $code == 401 ]] && verify_access "$1" "$id"
 }
 start() { dc "$1" up -d --no-build --wait --wait-timeout 120 preventix && verify "$1"; }
 success() {
+  if [[ -n $tls ]]; then cp "$tls/server.crt" "$state/direct.crt"; fi
   echo "PREVENTIX_DEV_2117_OK $tag"
-  echo "Loopback only, 127.0.0.1:18092. Synthetic data."
+  show_access
   echo "Private demo logins saved in $accounts"
 }
 if [[ -f $active ]]; then
   [[ -s $accounts && -O $accounts && ! -L $accounts ]] || fail "Demo accounts file is missing or invalid"
   prior=$(sed -n 's/^DEV_DATA=//p' "$active")
   [[ $prior == "$state"/data.* && -f "$prior/synthetic.sqlite" ]] || fail "Expected demo data is missing"
-  if grep -Fxq "DEV_TAG=$tag" "$active"; then
+  if [[ $changed == no ]] && grep -Fxq "DEV_TAG=$tag" "$active"; then
     if [[ -n $container ]] && verify "$active"; then
       success
       exit 0
@@ -138,6 +145,10 @@ data=$(mktemp -d "$state/data.XXXXXXXX")
 candidate="$state/candidate.env"
 printf 'DEV_UID=%s\nDEV_GID=%s\nDEV_TAG=%s\nDEV_DATA=%s\nDEV_APP=%s\nDEV_IMAGE=%s\n' \
   "$(id -u)" "$(id -g)" "$tag" "$data" "$app" "$image" > "$candidate"
+if [[ -n $bind ]]; then
+  printf 'DEV_BIND_IP=%s\nDEV_WEB_IP=%s\nDEV_CLIENT_IP=%s\nDEV_HTTPS_DIR=%s\n' \
+    "$bind" "$web" "$client" "$tls" >> "$candidate"
+fi
 dc "$candidate" config --quiet
 check_memory
 changes=$(git status --porcelain)

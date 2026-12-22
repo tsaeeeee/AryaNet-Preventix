@@ -27,11 +27,23 @@ git pull --ff-only origin feature/secure-access-uat
 bash deploy/dev2117.sh
 ```
 
-Gunakan hanya `compose.dev2117.yaml` melalui skrip ini. Skrip memeriksa hostname, port, checkout, dan kapasitas VM. Batas container adalah 0,5 CPU dan 384 MiB. Sebelum start, skrip mensyaratkan minimal 768 MiB pada `MemAvailable` untuk menyisakan ruang bagi layanan lain. Skrip tidak menjalankan npm atau Docker build di VM. Tunggu `PREVENTIX_DEV_2117_OK`. Jalankan `bash deploy/dev2117.sh status` untuk melihat status atau `bash deploy/dev2117.sh stop` untuk menghentikan demo.
+Jalankan Compose melalui skrip ini. Skrip memeriksa hostname, port, checkout, dan kapasitas VM. Batas container adalah 0,5 CPU dan 384 MiB. Sebelum start, skrip mensyaratkan minimal 768 MiB pada `MemAvailable` untuk menyisakan ruang bagi layanan lain. Skrip tidak menjalankan npm atau Docker build di VM. Tunggu `PREVENTIX_DEV_2117_OK`. Jalankan `bash deploy/dev2117.sh status` untuk melihat status atau `bash deploy/dev2117.sh stop` untuk menghentikan demo.
 
 Skrip mengambil aset UI dan dependensi Node dari branch privat `build/dev2117` memakai deploy key yang sama. Commit paket dan SHA-256 dipatok di `deploy/dev2117.bundle`. Skrip menolak paket jika input build berubah atau checksum tidak sesuai. Kode server berasal dari commit checkout. Image resmi `node:24-bookworm-slim` diambil jika belum tersedia dan digest lokal dicatat per rilis. Folder aplikasi dipasang read-only. Hanya direktori data demo dan tmpfs yang dapat ditulis oleh aplikasi.
 
-Gunakan SSH port forwarding ke `127.0.0.1:18092` di VM, lalu buka [Preventix](http://127.0.0.1:18092) di komputer sendiri. Demo ini menggunakan HTTP lokal tanpa MFA. Jangan tambahkan domain, reverse proxy publik, data asli, atau kredensial provider. Hanya untuk pengujian internal oleh pemegang akun SSH. Untuk akses bersama, gunakan konfigurasi HTTPS dan MFA terpisah.
+Instalasi awal hanya mendengarkan di `127.0.0.1:18092` pada VM. Demo ini tanpa MFA dan khusus data sintetis. Jangan teruskan port HTTP ke jaringan, gunakan data asli, atau tambahkan kredensial provider. Untuk akses bersama, gunakan konfigurasi HTTPS dan MFA terpisah.
+
+### Akses langsung dengan IP tanpa tunnel
+
+Dari sesi SSH langsung ke 2117, jalankan `bash deploy/dev2117.sh direct` jika laptop dapat menjangkau IP privat VM. Skrip memakai IP lokal dan IP sumber yang terlihat pada `SSH_CONNECTION`. Pastikan IP sumber tersebut milik laptop uji, terutama jika ada NAT atau jump host. Untuk menentukan alamat sendiri, gunakan `bash deploy/dev2117.sh direct IP_BROWSER IP_SUMBER IP_PRIVAT_VM`. IP browser adalah alamat server yang diketik di browser. IP sumber adalah alamat klien yang terlihat oleh VM. Gunakan alamat IPv4 tunggal untuk masing-masing parameter.
+
+Skrip menambahkan `compose.dev2117.direct.yaml` dan memublikasikan HTTPS di port TCP `18443` pada satu IP privat VM. Periksa baris `Browser`, `VM` dan `Allowed client` dari hasil deploy. Skrip tidak mengubah firewall atau NAT. Jika memakai gateway, batasi sumber pada gateway ke IP klien yang disetujui, teruskan hanya TCP `18443` ke port yang sama di VM, pertahankan IP sumber dan gunakan IP gateway sebagai `IP_BROWSER`. Hindari IP sumber bersama. Jangan buka akses umum. Header proxy tidak dapat menggantikan IP koneksi.
+
+Sertifikat HTTPS dibuat di VM untuk IP browser dan berlaku 180 hari. Salin **hanya** `~/.local/share/aryanet-preventix-2117/direct.crt` dari VM melalui SSH yang host key-nya sudah diverifikasi. Cocokkan hasil `openssl x509 -in direct.crt -noout -fingerprint -sha256` dengan sidik jari dari `bash deploy/dev2117.sh status` di VM. Di macOS, setelah cocok, impor sertifikat ke Keychain login dan izinkan untuk SSL. Jangan abaikan peringatan browser. Buka URL pada baris `Browser` dan periksa halaman masuk. Pemeriksaan otomatis di VM hanya menguji sisi server.
+
+Deploy berikutnya mempertahankan pengaturan akses. Jalankan kembali `direct` jika IP sumber berubah. Sertifikat diperbarui saat IP browser berubah atau saat deploy dengan sisa masa berlaku di bawah satu hari. Verifikasi ulang sertifikat pengganti dan hapus kepercayaan pada sertifikat lama. Jalankan `bash deploy/dev2117.sh local` untuk kembali ke loopback saja. Tutup juga aturan penerusan terpisah pada gateway jika ada.
+
+### Akun dan pembaruan demo
 
 Login acak untuk tujuh akun disimpan di `~/.local/share/aryanet-preventix-2117/accounts.txt` dengan akses khusus pemilik. Baca hanya di terminal privat. Pilih `finance@demo.test` untuk dashboard keuangan dan `checker@demo.test` untuk pemeriksaan kedua. Jangan kirim file itu bersama log. Data dibuat satu kali dari 96 pelanggan sintetis. Tagihan contoh mengikuti tanggal inisialisasi tanpa siklus otomatis berikutnya.
 

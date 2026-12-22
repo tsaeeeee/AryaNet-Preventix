@@ -1,11 +1,18 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { mkdtempSync, rmSync, readdirSync } from 'node:fs'
+import {
+  mkdtempSync,
+  rmSync,
+  readdirSync,
+  chmodSync,
+  readFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { once } from 'node:events'
 import { spawnSync } from 'node:child_process'
+import { request } from 'node:https'
 import { database } from '../server/core.js'
 import { initializeDemo, openDemo } from '../server/dev2117.js'
 
@@ -111,4 +118,124 @@ test('2117 seeds once, scopes all seven logins, preserves edits and revokes sess
   } finally {
     next.db.close()
   }
+})
+
+test('direct demo only permits its client over HTTPS and keeps a secure session', async (t) => {
+  const dir = folder(t)
+  const directory = folder(t)
+  const host = '127.0.0.1',
+    client = '127.0.0.1'
+  const output = spawnSync(
+    'openssl',
+    [
+      'req',
+      '-x509',
+      '-newkey',
+      'ec',
+      '-pkeyopt',
+      'ec_paramgen_curve:prime256v1',
+      '-nodes',
+      '-keyout',
+      'server.key',
+      '-out',
+      'server.crt',
+      '-days',
+      '1',
+      '-subj',
+      '/CN=' + host,
+      '-addext',
+      'subjectAltName=IP:' + host,
+      '-addext',
+      'basicConstraints=critical,CA:FALSE',
+      '-addext',
+      'extendedKeyUsage=serverAuth',
+    ],
+    { cwd: directory },
+  )
+  // The production image doesn't require the OpenSSL CLI used on the dev VM.
+  if (output.error?.code === 'ENOENT') return t.skip('OpenSSL CLI unavailable')
+  assert.equal(output.status, 0)
+  await initializeDemo(dir, input)
+  const options = { host, client, directory }
+  assert.throws(
+    () => openDemo(dir, { ...options, host: '10.11.12.13' }),
+    /certificate/,
+  )
+  assert.throws(() => openDemo(dir, { ...options, client: '0.0.0.0' }), /IPv4/)
+  const privateKey = join(directory, 'server.key')
+  chmodSync(privateKey, 0o644)
+  assert.throws(() => openDemo(dir, options), /owner-only/)
+  chmodSync(privateKey, 0o600)
+  const { https, db } = openDemo(dir, options)
+  t.after(() => {
+    https.close()
+    db.close()
+  })
+  https.listen(0, host)
+  await once(https, 'listening')
+  const ca = readFileSync(join(directory, 'server.crt'))
+  const call = (path, { headers = {}, source = client, payload } = {}) =>
+    new Promise((resolve, reject) => {
+      const req = request(
+        {
+          hostname: host,
+          port: https.address().port,
+          method: payload ? 'POST' : 'GET',
+          path: '/api/' + path,
+          ca,
+          localAddress: source,
+          agent: false,
+          headers: {
+            host: host + ':18443',
+            'Content-Type': 'application/json',
+            'X-Preventix': '1',
+            ...headers,
+          },
+        },
+        (res) => {
+          let data = ''
+          res.on('data', (chunk) => (data += chunk))
+          res.on('end', () =>
+            resolve({ status: res.statusCode, headers: res.headers, data }),
+          )
+        },
+      )
+      req.on('error', reject)
+      req.end(payload && JSON.stringify(payload))
+    })
+  assert.equal((await call('auth-info')).status, 200)
+  assert.equal((await call('state')).status, 401)
+  assert.equal(
+    (await call('state', { headers: { host: '127.0.0.1:19999' } })).status,
+    403,
+  )
+  assert.equal(
+    (await call('state', { headers: { origin: 'https://wrong.test' } })).status,
+    403,
+  )
+  if (process.platform === 'linux')
+    assert.equal(
+      (
+        await call('auth-info', {
+          source: '127.0.0.2',
+          headers: { 'x-forwarded-for': client },
+        })
+      ).status,
+      403,
+    )
+  const [email, password] = credentials[4]
+  const login = await call('login', {
+    payload: { email, password },
+    headers: { origin: 'https://' + host + ':18443' },
+  })
+  assert.equal(login.status, 200)
+  const cookie = login.headers['set-cookie'][0]
+  for (const flag of ['HttpOnly', 'Secure', 'SameSite=Strict'])
+    assert.ok(cookie.includes(flag))
+  const state = await call('state', {
+    headers: { cookie: cookie.split(';')[0] },
+  })
+  assert.equal(state.status, 200)
+  assert.equal(JSON.parse(state.data).me.role, 'NOCC')
+  assert.equal(JSON.parse(state.data).sandbox, false)
 })
