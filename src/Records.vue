@@ -96,7 +96,7 @@ function exportCsv() {
 }
 </script>
 <template>
-  <div v-if="data.summary.length" class="panel stats row">
+  <div v-if="data.summary.length" class="stats row">
     <div v-for="s of data.summary" :key="s[0]">
       <small>{{ s[0] }}</small><b>{{ s[1] }}</b>
     </div>
@@ -117,7 +117,7 @@ function exportCsv() {
         </select></label
       >
       <button
-        class="outline row"
+        class="secondary-action row"
         style="margin-left: auto"
         v-if="
           !db.readOnly &&
