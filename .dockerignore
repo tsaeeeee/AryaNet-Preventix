@@ -11,3 +11,6 @@
 !tests/**
 !index.html
 !vite.config.js
+
+**/*.totp.json
+**/preventix-mfa.json

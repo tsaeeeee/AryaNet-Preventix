@@ -8,13 +8,26 @@ import {
   Filter,
 } from '@lucide/vue'
 import { view } from './views'
-import { download, tone, rp, sum } from './format'
+import { download, tone, rp, sum, labelFor, transactions } from './format'
 const props = defineProps({ page: String, db: Object })
 const emit = defineEmits(['open'])
 const q = ref(''),
   status = ref(''),
   idx = ref(0)
-const data = computed(() => view(props.db, props.page))
+const data = computed(() => {
+  const table = view(props.db, props.page)
+  if (props.db.readOnly)
+    for (const row of table.rows) {
+      if (['toggle', 'retire'].includes(row.form)) {
+        row.form = null
+        row.action = null
+      } else if (row.form) {
+        if (row.form === 'payout') row.form = 'commission'
+        row.action = 'Details'
+      }
+    }
+  return table
+})
 const states = computed(() => [
   ...new Set(data.value.rows.map((r) => r.status).filter(Boolean)),
 ])
@@ -43,25 +56,25 @@ watch(
 )
 const value = (c) => (Array.isArray(c) ? c[0] : c)
 function exportCsv() {
-  if (props.page === 'Kas')
+  if (props.page === 'Cash')
     return download(
-      'Kas-' + props.db.period,
+      'Cash-flow-' + props.db.period,
       [
         'NAME',
         'VIA',
-        'A/N',
+        'ACCOUNT HOLDER OR CASHIER',
         'DATE',
         'AMOUNT',
         'AREA',
-        'REFERENSI',
-        'KATEGORI',
-        'TAGIHAN',
-        'REKONSILIASI',
+        'REFERENCE',
+        'CATEGORY',
+        'INVOICE',
+        'RECONCILED AT',
       ],
       filtered.value.map(({ item: l }) => {
         return [
           l.pppoe || l.name || l.id,
-          l.via,
+          labelFor(l.via),
           l.account,
           l.date,
           l.amount,
@@ -83,7 +96,7 @@ function exportCsv() {
 }
 </script>
 <template>
-  <div v-if="data.summary.length" class="panel stats row">
+  <div v-if="data.summary.length" class="stats row">
     <div v-for="s of data.summary" :key="s[0]">
       <small>{{ s[0] }}</small><b>{{ s[1] }}</b>
     </div>
@@ -94,27 +107,32 @@ function exportCsv() {
         ><Search :size="16" /><input
           v-model="q"
           type="search"
-          placeholder="Cari di daftar ini…"
-          aria-label="Cari di daftar"
+          placeholder="Search this list…"
+          aria-label="Search this list"
       /></label>
       <label class="filter row" v-if="states.length"
         ><Filter :size="15" /><select v-model="status" aria-label="Filter">
-          <option value="">Semua</option>
+          <option value="">All</option>
           <option v-for="s of states" :key="s">{{ s }}</option>
         </select></label
       >
       <button
-        class="outline row"
+        class="secondary-action row"
         style="margin-left: auto"
+        v-if="
+          !db.readOnly &&
+          db.me.role === 'Finance' &&
+          ['Cash', 'Invoices'].includes(page)
+        "
         @click="exportCsv"
         :disabled="!filtered.length"
       >
-        <Download :size="15" />Ekspor CSV
+        <Download :size="15" />Export CSV
       </button>
     </div>
     <p class="note" v-if="data.note">{{ data.note }}</p>
-    <p class="note" v-if="page === 'Kas' && (q || status)">
-      Hasil filter · {{ cashSelection.length }} transaksi · Bersih
+    <p class="note" v-if="page === 'Cash' && (q || status)">
+      Filtered results · {{ transactions(cashSelection.length) }} · Net
       <b>{{ rp(sum(cashSelection)) }}</b>
     </p>
     <div class="table-wrap">
@@ -136,7 +154,7 @@ function exportCsv() {
               <span
                 v-if="
                   (cell === r.status && page !== 'Log') ||
-                  ['Tinggi', 'Kritis', 'LOS', 'Normal'].includes(cell)
+                  ['High', 'Critical', 'LOS', 'Normal'].includes(cell)
                 "
                 :class="['tag', tone(cell)]"
                 >{{ cell }}</span
@@ -159,28 +177,24 @@ function exportCsv() {
       </table>
     </div>
     <p v-if="!shown.length" class="empty">
-      {{
-        q || status
-          ? 'Tidak ada hasil yang cocok.'
-          : 'Belum ada data untuk ditampilkan.'
-      }}
+      {{ q || status ? 'No matching records.' : 'No records to display.' }}
     </p>
     <div class="pager row">
       <small
         >{{ filtered.length ? idx * size + 1 : 0 }}–{{
           idx * size + shown.length
         }}
-        dari {{ filtered.length }}</small
+        of {{ filtered.length }}</small
       ><button
         class="icon"
-        aria-label="Sebelumnya"
+        aria-label="Previous page"
         :disabled="idx === 0"
         @click="idx--"
       >
         <ChevronLeft :size="17" /></button
       ><button
         class="icon"
-        aria-label="Selanjutnya"
+        aria-label="Next page"
         :disabled="(idx + 1) * size >= filtered.length"
         @click="idx++"
       >

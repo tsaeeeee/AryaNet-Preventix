@@ -13,11 +13,11 @@ import {
   VAutocomplete,
 } from 'vuetify/components'
 import { aliases, mdi } from 'vuetify/iconsets/mdi-svg'
-import { id } from 'vuetify/locale'
 import App from './App.vue'
 import './style.css'
 const field = {
-  variant: 'outlined',
+  variant: 'solo',
+  flat: true,
   density: 'comfortable',
   hideDetails: 'auto',
   rounded: 'lg',
@@ -34,13 +34,22 @@ const kit = createVuetify({
     VCheckbox,
     VAutocomplete,
   },
-  icons: { defaultSet: 'mdi', aliases, sets: { mdi } },
-  locale: { locale: 'id', messages: { id } },
+  icons: {
+    defaultSet: 'mdi',
+    aliases: {
+      ...aliases,
+      checkboxOff:
+        'svg:M6 3H18Q21 3 21 6V18Q21 21 18 21H6Q3 21 3 18V6Q3 3 6 3Z',
+    },
+    sets: { mdi },
+  },
+  locale: { locale: 'en' },
   defaults: {
     VTextField: field,
     VSelect: field,
     VAutocomplete: field,
     VTextarea: field,
+    VCheckbox: { color: 'primary' },
     VBtn: { variant: 'flat', rounded: 'lg' },
   },
   theme: {

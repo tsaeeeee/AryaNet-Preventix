@@ -18,11 +18,13 @@ import {
   EyeOff,
 } from '@lucide/vue'
 import { pages } from './views.js'
-import { api, initials, month } from './format.js'
+import { api, initials, month, labelFor } from './format.js'
 import Overview from './Overview.vue'
 import Editor from './Editor.vue'
 import Records from './Records.vue'
 const theme = useTheme()
+const staffMfa = ref(false),
+  otp = ref('')
 const db = ref(null),
   page = ref(''),
   editor = ref(null),
@@ -36,19 +38,13 @@ const toast = ref(''),
   compact = ref(false),
   dark = ref(localStorage.getItem('night') === 'true')
 const links = computed(() =>
-  db.value
-    ? pages.filter(
-        (item) =>
-          item[3].includes(db.value.me.role) &&
-          !(db.value.me.role === 'Teknisi' && item[0] === 'Pelanggan'),
-      )
-    : [],
+  db.value ? pages.filter((item) => item[3].includes(db.value.me.role)) : [],
 )
 const current = computed(
   () => links.value.find((item) => item[0] === page.value) || links.value[0],
 )
 const byMonth = computed(() =>
-  ['Ringkasan', 'Tagihan', 'Kas', 'Laporan'].includes(page.value),
+  ['Dashboard', 'Invoices', 'Cash', 'Reports'].includes(page.value),
 )
 watch(
   dark,
@@ -69,9 +65,13 @@ async function reload(period = db.value?.period, quiet = false) {
   if (!quiet) busy.value = true
   error.value = ''
   try {
+    const previous = db.value?.me.id
     db.value = await api('state' + (period ? '?period=' + period : ''))
-    if (!page.value)
-      go(db.value.me.role === 'Teknisi' ? 'Tiket' : links.value[0][0])
+    if (
+      previous !== db.value.me.id ||
+      !links.value.some((x) => x[0] === page.value)
+    )
+      go(links.value[0][0])
   } catch (e) {
     if (e.code === 401) {
       db.value = null
@@ -92,10 +92,16 @@ async function login() {
   error.value = ''
   busy.value = true
   try {
-    await api('login', { email: email.value.trim(), password: password.value })
+    await api('login', {
+      email: email.value.trim(),
+      password: password.value,
+      otp: otp.value,
+    })
     password.value = ''
+    otp.value = ''
     await reload()
   } catch (e) {
+    otp.value = ''
     error.value = e.message
   } finally {
     busy.value = false
@@ -110,6 +116,7 @@ async function logout() {
       return
     }
   }
+  editor.value = null
   page.value = ''
   db.value = null
   password.value = ''
@@ -120,6 +127,13 @@ async function logout() {
   document.title = 'AryaNet Preventix'
 }
 function open(kind, item) {
+  if (
+    db.value.readOnly &&
+    ['toggle', 'retire', 'payout', 'payment', 'followup', 'simulate'].includes(
+      kind,
+    )
+  )
+    return
   editor.value = { kind, item }
 }
 async function saved(result, k) {
@@ -137,15 +151,23 @@ async function saved(result, k) {
     )
   toast.value =
     k === 'cycle'
-      ? result.count + ' tagihan baru diterbitkan'
+      ? result.count +
+        (result.count === 1 ? ' new invoice issued' : ' new invoices issued')
       : result.status === 'unpaid'
-        ? 'Pembayaran belum terverifikasi'
+        ? 'Payment not yet verified'
         : result.invoice
-          ? 'Pelanggan tersimpan · ' + result.invoice
-          : 'Tersimpan' + (result.id ? ' · ' + result.id : '')
+          ? 'Customer saved · ' + result.invoice
+          : 'Saved' + (result.id ? ' · ' + result.id : '')
 }
 let automatic
 onMounted(() => {
+  api('auth-info')
+    .then((info) => {
+      staffMfa.value = info.staffMfa
+    })
+    .catch(() => {
+      staffMfa.value = true
+    })
   reload(undefined, true)
   automatic = setInterval(() => {
     if (
@@ -153,7 +175,9 @@ onMounted(() => {
       db.value &&
       !busy.value &&
       !editor.value &&
-      ['Monitor', 'Router', 'Tiket'].includes(page.value)
+      ['Monitor', 'Router', 'Tickets', 'Assignments', 'MyTickets'].includes(
+        page.value,
+      )
     )
       reload()
   }, 60000)
@@ -202,21 +226,21 @@ onUnmounted(() => clearInterval(automatic))
           </g>
         </svg>
         <div class="cover-copy">
-          <small>ARYANET &nbsp; / &nbsp; OPERASIONAL</small>
-          <h1>Satu ruang kerja<br />untuk setiap koneksi.</h1>
+          <small>ARYANET &nbsp; / &nbsp; OPERATIONS</small>
+          <h1>One workspace<br />for every connection.</h1>
         </div>
       </aside>
       <div class="sign">
         <form @submit.prevent="login">
           <img class="mobile" src="/mark.svg" width="46" alt="AryaNet" />
           <small>ARYANET PREVENTIX</small>
-          <h1>Masuk ke Preventix</h1>
-          <p class="muted">Gunakan akun tim AryaNet.</p>
+          <h1>Sign in to Preventix</h1>
+          <p class="muted">Use your AryaNet account to sign in.</p>
           <v-text-field
             v-model="email"
             type="email"
             autocomplete="username"
-            label="Alamat email"
+            label="Email address"
             required
           />
           <div class="password">
@@ -224,21 +248,30 @@ onUnmounted(() => clearInterval(automatic))
               v-model="password"
               :type="shown ? 'text' : 'password'"
               autocomplete="current-password"
-              label="Kata sandi"
+              label="Password"
               required
             />
             <button
               class="icon"
               type="button"
-              aria-label="Tampilkan kata sandi"
+              :aria-label="shown ? 'Hide password' : 'Show password'"
               @click="shown = !shown"
             >
               <EyeOff v-if="shown" :size="17" /><Eye v-else :size="17" />
             </button>
           </div>
+          <v-text-field
+            v-if="staffMfa"
+            label="Staff authentication code"
+            autocomplete="one-time-code"
+            inputmode="numeric"
+            maxlength="6"
+            v-model="otp"
+          />
+          <small v-if="staffMfa">Customers can leave this field blank.</small>
           <p v-if="error" class="red" role="alert">{{ error }}</p>
           <v-btn type="submit" color="primary" block height="46" :loading="busy"
-            >Masuk <ArrowRight :size="17"
+            >Sign in <ArrowRight :size="17"
           /></v-btn>
         </form>
       </div>
@@ -251,7 +284,7 @@ onUnmounted(() => clearInterval(automatic))
           <div>Preventix<small>ARYANET</small></div>
           <button
             class="icon mobile"
-            aria-label="Tutup menu"
+            aria-label="Close menu"
             @click="menu = false"
           >
             <X :size="18" />
@@ -270,7 +303,10 @@ onUnmounted(() => clearInterval(automatic))
             >
               <component :is="item[2]" :size="18" /><span>{{ item[1] }}</span
               ><em
-                v-if="item[0] === 'Tiket' && db.tickets.some((t) => !t.closed)"
+                v-if="
+                  ['Tickets', 'Assignments', 'MyTickets'].includes(item[0]) &&
+                  db.tickets.some((t) => !t.closed)
+                "
                 >{{ db.tickets.filter((t) => !t.closed).length }}</em
               >
             </button>
@@ -279,12 +315,12 @@ onUnmounted(() => clearInterval(automatic))
         <div class="profile row">
           <span class="avatar">{{ initials(db.me.name) }}</span>
           <div>
-            {{ db.me.name }}<small>{{ db.me.role }}</small>
+            {{ db.me.name }}<small>{{ labelFor(db.me.role) }}</small>
           </div>
           <button
             class="icon"
-            title="Keluar"
-            aria-label="Keluar"
+            title="Sign out"
+            aria-label="Sign out"
             @click="logout"
           >
             <LogOut :size="17" />
@@ -296,7 +332,7 @@ onUnmounted(() => clearInterval(automatic))
           <button
             class="icon desktop"
             @click="compact = !compact"
-            aria-label="Ringkas menu"
+            aria-label="Toggle sidebar"
           >
             <PanelLeft :size="18" />
           </button>
@@ -306,11 +342,11 @@ onUnmounted(() => clearInterval(automatic))
           <span class="path">AryaNet</span
           ><ChevronRight class="path" :size="14" /><b>Preventix</b>
           <div class="right-tools row">
-            <span v-if="db.demo" class="sandbox">Data demo</span>
+            <span v-if="db.demo" class="sandbox">Demo data</span>
             <button
               class="icon"
-              title="Muat ulang"
-              aria-label="Muat ulang"
+              title="Refresh"
+              aria-label="Refresh"
               :disabled="busy"
               @click="reload()"
             >
@@ -318,8 +354,8 @@ onUnmounted(() => clearInterval(automatic))
             </button>
             <button
               class="icon"
-              title="Ganti tema"
-              aria-label="Ganti tema"
+              title="Toggle theme"
+              aria-label="Toggle theme"
               @click="dark = !dark"
             >
               <Sun v-if="dark" :size="19" /><Moon v-else :size="18" />
@@ -327,13 +363,16 @@ onUnmounted(() => clearInterval(automatic))
           </div>
         </div>
         <div class="page">
+          <p v-if="db.readOnly" class="note">
+            Read-only preview · Editing and automatic billing are disabled.
+          </p>
           <div class="row space heading wrap">
             <h1>{{ current[1] }}</h1>
             <div class="row wrap">
               <div v-if="byMonth" class="month row">
                 <button
                   class="icon"
-                  aria-label="Bulan sebelumnya"
+                  aria-label="Previous month"
                   :disabled="busy || db.period === '2000-01'"
                   @click="shift(-1)"
                 >
@@ -341,7 +380,7 @@ onUnmounted(() => clearInterval(automatic))
                 </button>
                 <button
                   class="row month-label"
-                  title="Kembali ke bulan ini"
+                  title="Back to this month"
                   @click="reload(db.day.slice(0, 7))"
                   :disabled="busy"
                 >
@@ -349,7 +388,7 @@ onUnmounted(() => clearInterval(automatic))
                 </button>
                 <button
                   class="icon"
-                  aria-label="Bulan berikutnya"
+                  aria-label="Next month"
                   @click="shift(1)"
                   :disabled="busy || db.period >= db.day.slice(0, 7)"
                 >
@@ -357,7 +396,7 @@ onUnmounted(() => clearInterval(automatic))
                 </button>
               </div>
               <v-btn
-                v-if="current[5]"
+                v-if="current[5] && !db.readOnly"
                 color="primary"
                 :disabled="busy"
                 @click="open(current[6])"
@@ -367,7 +406,7 @@ onUnmounted(() => clearInterval(automatic))
           </div>
           <p v-if="error" class="red" role="alert">{{ error }}</p>
           <Overview
-            v-if="page === 'Ringkasan'"
+            v-if="page === 'Dashboard'"
             :db="db"
             @go="go"
             @open="open"

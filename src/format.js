@@ -1,8 +1,12 @@
+import { labelFor } from '../server/labels.js'
+export { labelFor, choices } from '../server/labels.js'
+export const transactions = (n) =>
+  n + (n === 1 ? ' transaction' : ' transactions')
 export const rp = (n) => 'Rp' + Number(n).toLocaleString('id-ID')
 export const sum = (rows, k = 'amount') => rows.reduce((n, r) => n + r[k], 0)
 export const fmt = (t, time = false) =>
   t
-    ? new Date(t).toLocaleString('id-ID', {
+    ? new Date(t).toLocaleString('en-GB', {
         day: 'numeric',
         month: 'short',
         year: 'numeric',
@@ -11,7 +15,7 @@ export const fmt = (t, time = false) =>
       })
     : '—'
 export const month = (p) =>
-  new Date(p + '-01T00:00:00Z').toLocaleDateString('id-ID', {
+  new Date(p + '-01T00:00:00Z').toLocaleDateString('en-GB', {
     month: 'long',
     year: 'numeric',
     timeZone: 'Asia/Jakarta',
@@ -20,9 +24,9 @@ export const duration = (n) =>
   n == null
     ? '—'
     : Math.floor(n / 86400) +
-      'h ' +
+      'd ' +
       Math.floor((n % 86400) / 3600) +
-      'j ' +
+      'h ' +
       Math.floor((n % 3600) / 60) +
       'm'
 export const initials = (s) =>
@@ -33,42 +37,42 @@ export const initials = (s) =>
     .join('')
     .toUpperCase()
 export function tone(s) {
+  const label = labelFor(s)
   if (
     [
-      'Lunas',
-      'Aktif',
+      'Paid',
+      'Active',
       'Online',
       'Normal',
-      'Selesai',
-      'Cocok',
-      'Dibayar',
-      'Masuk',
-      'Terkini',
-    ].includes(s)
+      'Completed',
+      'Reconciled',
+      'Cash in',
+      'Current',
+    ].includes(label)
   )
     return 'green'
   if (
     [
-      'Terlambat',
+      'Overdue',
       'Offline',
       'LOS',
-      'Kritis',
-      'Tinggi',
-      'Keluar',
-      'Suspend',
-      'Nonaktif',
-    ].includes(s)
+      'Critical',
+      'High',
+      'Cash out',
+      'Suspended',
+      'Inactive',
+    ].includes(label)
   )
     return 'red'
   if (
     [
-      'Janji',
-      'Diproses',
-      'Carryover',
-      'Baru',
-      'Pemasangan',
-      'Simulasi',
-    ].includes(s)
+      'Payment promised',
+      'In progress',
+      'Carried forward',
+      'New',
+      'Pending installation',
+      'Simulation',
+    ].includes(label)
   )
     return 'blue'
   return 'gold'
@@ -86,9 +90,12 @@ export async function api(path, body) {
   )
   const o = await r.json()
   if (!r.ok)
-    throw Object.assign(new Error(o.error || 'Terjadi kendala'), {
-      code: r.status,
-    })
+    throw Object.assign(
+      new Error(o.error || 'Something went wrong. Please try again.'),
+      {
+        code: r.status,
+      },
+    )
   return o
 }
 export function download(name, headers, rows) {
