@@ -5,7 +5,9 @@ import { join } from 'node:path'
 import { X509Certificate } from 'node:crypto'
 
 // One approved client. The VM forwards TCP directly, never trust proxy headers.
-export function demoHttps(app, { host, client, directory }) {
+export function demoHttps(app, { host, port = '18443', client, directory }) {
+  if (!/^[1-9][0-9]{0,4}$/.test(port) || Number(port) > 65535)
+    throw Error('Expected a valid public TCP port')
   if (
     !isIPv4(host) ||
     !isIPv4(client) ||
@@ -25,7 +27,8 @@ export function demoHttps(app, { host, client, directory }) {
     leaf.validFromDate > new Date()
   )
     throw Error('Invalid demo HTTPS certificate for this IP')
-  const authority = host + ':18443'
+  // NAT can translate the TCP port. Host and Origin retain the public authority.
+  const authority = Number(port) === 443 ? host : host + ':' + port
   const listener = createServer(
     {
       key: readFileSync(keyPath),

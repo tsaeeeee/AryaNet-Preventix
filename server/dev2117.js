@@ -119,11 +119,15 @@ if (import.meta.main) {
   if (process.argv[2] === 'init')
     await initializeDemo('data', readFileSync(0, 'utf8'))
   else if (process.argv[2] === 'serve') {
-    const { DEV_WEB_IP: host, DEV_CLIENT_IP: client } = process.env
+    const {
+      DEV_WEB_IP: host,
+      DEV_WEB_PORT: port,
+      DEV_CLIENT_IP: client,
+    } = process.env
     const { db, app, https } = openDemo(
       'data',
       host !== undefined || client !== undefined
-        ? { host, client, directory: '/run/preventix-tls' }
+        ? { host, port, client, directory: '/run/preventix-tls' }
         : null,
     )
     https?.listen(8443, '0.0.0.0')

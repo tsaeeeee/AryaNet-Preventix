@@ -5,6 +5,7 @@ services:
       - "${DEV_BIND_IP:?Set the VM address}:18443:8443"
     environment:
       DEV_WEB_IP: ${DEV_WEB_IP:?Set the browser address}
+      DEV_WEB_PORT: "${DEV_WEB_PORT:-18443}"
       DEV_CLIENT_IP: ${DEV_CLIENT_IP:?Set one client IP}
     volumes:
       - type: bind

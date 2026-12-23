@@ -20,7 +20,7 @@ exec 9>"$state/lock"
 flock -n 9 || fail "Another Preventix operation is in progress"
 
 unset DEV_TAG DEV_IMAGE DEV_APP DEV_DATA DEV_UID DEV_GID COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES
-unset DEV_BIND_IP DEV_WEB_IP DEV_CLIENT_IP DEV_HTTPS_DIR
+unset DEV_BIND_IP DEV_WEB_IP DEV_WEB_PORT DEV_CLIENT_IP DEV_HTTPS_DIR
 unset DOCKER_CONTEXT DOCKER_HOST DOCKER_TLS_VERIFY DOCKER_CERT_PATH
 engine=(docker --host unix:///var/run/docker.sock)
 if ! "${engine[@]}" info >/dev/null 2>&1; then
@@ -146,8 +146,8 @@ candidate="$state/candidate.env"
 printf 'DEV_UID=%s\nDEV_GID=%s\nDEV_TAG=%s\nDEV_DATA=%s\nDEV_APP=%s\nDEV_IMAGE=%s\n' \
   "$(id -u)" "$(id -g)" "$tag" "$data" "$app" "$image" > "$candidate"
 if [[ -n $bind ]]; then
-  printf 'DEV_BIND_IP=%s\nDEV_WEB_IP=%s\nDEV_CLIENT_IP=%s\nDEV_HTTPS_DIR=%s\n' \
-    "$bind" "$web" "$client" "$tls" >> "$candidate"
+  printf 'DEV_BIND_IP=%s\nDEV_WEB_IP=%s\nDEV_WEB_PORT=%s\nDEV_CLIENT_IP=%s\nDEV_HTTPS_DIR=%s\n' \
+    "$bind" "$web" "$web_port" "$client" "$tls" >> "$candidate"
 fi
 dc "$candidate" config --quiet
 check_memory

@@ -162,6 +162,8 @@ test('direct demo only permits its client over HTTPS and keeps a secure session'
     /certificate/,
   )
   assert.throws(() => openDemo(dir, { ...options, client: '0.0.0.0' }), /IPv4/)
+  for (const port of ['0', '65536', '080', '443:443', 'wrong'])
+    assert.throws(() => openDemo(dir, { ...options, port }), /TCP port/)
   const privateKey = join(directory, 'server.key')
   chmodSync(privateKey, 0o644)
   assert.throws(() => openDemo(dir, options), /owner-only/)
@@ -174,12 +176,15 @@ test('direct demo only permits its client over HTTPS and keeps a secure session'
   https.listen(0, host)
   await once(https, 'listening')
   const ca = readFileSync(join(directory, 'server.crt'))
-  const call = (path, { headers = {}, source = client, payload } = {}) =>
+  const call = (
+    path,
+    { headers = {}, source = client, payload, server = https } = {},
+  ) =>
     new Promise((resolve, reject) => {
       const req = request(
         {
           hostname: host,
-          port: https.address().port,
+          port: server.address().port,
           method: payload ? 'POST' : 'GET',
           path: '/api/' + path,
           ca,
@@ -238,4 +243,35 @@ test('direct demo only permits its client over HTTPS and keeps a secure session'
   assert.equal(state.status, 200)
   assert.equal(JSON.parse(state.data).me.role, 'NOCC')
   assert.equal(JSON.parse(state.data).sandbox, false)
+
+  for (const port of ['22991', '443']) {
+    const mapped = openDemo(dir, { ...options, port })
+    const server = mapped.https
+    try {
+      server.listen(0, host)
+      await once(server, 'listening')
+      const authority = port === '443' ? host : host + ':' + port
+      const headers = { host: authority, origin: 'https://' + authority }
+      assert.equal((await call('auth-info', { server })).status, 403)
+      assert.equal(
+        (
+          await call('auth-info', {
+            server,
+            headers: { ...headers, origin: 'https://' + host + ':18443' },
+          })
+        ).status,
+        403,
+      )
+      const result = await call('login', {
+        server,
+        headers,
+        payload: { email, password },
+      })
+      assert.equal(result.status, 200)
+      assert.ok(result.headers['set-cookie'][0].includes('Secure'))
+    } finally {
+      server.close()
+      mapped.db.close()
+    }
+  }
 })
