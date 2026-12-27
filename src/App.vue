@@ -188,10 +188,6 @@ onUnmounted(() => clearInterval(automatic))
   <v-app :class="['preventix', { night: dark, tight: compact }]">
     <div v-if="!db" class="login">
       <aside class="cover">
-        <div class="brand">
-          <img src="/mark.svg" alt="" />
-          <div>Preventix<small>ARYANET</small></div>
-        </div>
         <svg viewBox="0 0 700 540" aria-hidden="true" fill="none">
           <defs>
             <linearGradient id="fiber" x2="0" y2="1">
@@ -232,8 +228,13 @@ onUnmounted(() => clearInterval(automatic))
       </aside>
       <div class="sign">
         <form @submit.prevent="login">
-          <img class="mobile" src="/mark.svg" width="46" alt="AryaNet" />
-          <small>ARYANET PREVENTIX</small>
+          <img
+            class="sign-logo"
+            src="/aryanet.png"
+            width="864"
+            height="356"
+            alt="AryaNet"
+          />
           <h1>Sign in to Preventix</h1>
           <p class="muted">Use your AryaNet account to sign in.</p>
           <v-text-field
@@ -280,8 +281,8 @@ onUnmounted(() => clearInterval(automatic))
       <div v-if="menu" class="shade" @click="menu = false"></div>
       <aside :class="['sidebar', { show: menu }]">
         <div class="brand">
-          <img src="/mark.svg" alt="" />
-          <div>Preventix<small>ARYANET</small></div>
+          <img src="/aryanet.png" width="864" height="356" alt="AryaNet" />
+          <div>Preventix</div>
           <button
             class="icon mobile"
             aria-label="Close menu"
