@@ -79,7 +79,8 @@ try {
     for (const file of files) copyFile(join(dir, file))
   }
   copyFile('dist/index.html')
-  copyFile('dist/mark.svg')
+  copyFile('dist/aryanet.png')
+  copyFile('dist/aryanet-tab.png')
   for (const asset of readdirSync('dist/assets')) {
     assert(/\.(js|css|woff2)$/.test(asset), asset)
     copyFile('dist/assets/' + asset)
