@@ -1,7 +1,9 @@
+import { samples, prune } from './telemetry.js'
 import { attendance } from './performance.js'
 import { fieldRoutes, fieldState } from './field.js'
 import { financeRoutes, financeState, allocate } from './finance.js'
-import { portal, talk } from './portal.js'
+import { chatRoutes } from './chat.js'
+import { portal } from './portal.js'
 import { referrer, referral } from './sales.js'
 import { customerAuth } from './customer-auth.js'
 import express from 'express'
@@ -160,7 +162,7 @@ export function createApp(
           'Invalid token',
           401,
         )
-        res.json(db.tx(() => observe(db, req.body)))
+        res.json(db.tx(() => observe(db, req.body, 'Monitor', 'collector')))
       },
     )
   const publicLimit = rateLimit({
@@ -277,6 +279,16 @@ export function createApp(
     audit(db, actor(req.user), 'Signed out', '-')
     res.clearCookie('preventix', cookie).json({ ok: true })
   })
+  // Owner sessions may log out and read. Even future mutating routes require
+  // an explicit change here before they can accept an Owner.
+  app.use('/api', (req, res, next) => {
+    check(
+      req.user.role !== 'Owner' || ['GET', 'HEAD'].includes(req.method),
+      'Owner access is read-only',
+      403,
+    )
+    next()
+  })
   app.get('/api/state', (req, res) => {
     const period = z
       .string()
@@ -288,7 +300,7 @@ export function createApp(
     res.json({
       ...data,
       demo,
-      readOnly,
+      readOnly: readOnly || req.user.role === 'Owner',
       sandbox: demo && !!key && req.user.role === 'Finance',
     })
   })
@@ -301,13 +313,15 @@ export function createApp(
       const out = transaction ? db.tx(call) : await call()
       res.json(out || { ok: true })
     })
+  app.get('/api/telemetry', (req, res) =>
+    res.json(samples(db, req.user, req.query, routers, demo)),
+  )
+  if (!readOnly) prune(db)
   fieldRoutes(app, post, db)
-  post('attendance', ['Owner'], (u, b) => attendance(db, u, b))
+  post('attendance', ['Finance'], (u, b) => attendance(db, u, b))
   financeRoutes(app, post, db, demo, readOnly)
   portal(app, db, { demo, readOnly })
-  post('conversations/:id', ['Customer', 'NOCC', 'Admin'], (u, b, id) =>
-    talk(db, u, id, b),
-  )
+  chatRoutes(app, post, db, readOnly)
   post('review/:id', admin, (u, b, id) =>
     review(db, { ...u, name: actor(u) }, id, b),
   )
@@ -399,34 +413,50 @@ export function createApp(
   })
   post('observations', ops, (u, b) => {
     requireArea(db, u, b.customer)
-    return observe(db, { ...b, sampled: now() }, actor(u))
+    return observe(db, { ...b, sampled: now() }, actor(u), 'field')
   })
   post(
     'users',
     admin,
     async (u, b, id, token) => ({
-      id: await addUser(db, b, actor(u), () => {
-        check(
-          b.role !== 'Owner',
-          'Owner accounts are provisioned separately',
-          403,
-        )
-        check(
-          !keys || b.role === 'Customer' || keys.has(b.email.toLowerCase()),
-          'Set up staff MFA on the server first',
-          422,
-        )
-        check(
-          db.one(
-            "SELECT 1 FROM sessions s JOIN users u ON u.id=s.uid WHERE s.token=? AND u.id=? AND s.expires>? AND u.enabled=1 AND u.role='Admin'",
-            token,
-            u.id,
-            Date.now(),
-          ),
-          'Please sign in again.',
-          401,
-        )
-      }),
+      id: await addUser(
+        db,
+        b,
+        actor(u),
+        () => {
+          check(
+            !demo || b.email.toLowerCase() !== 'checker@demo.test',
+            'Reserved demo identity',
+            403,
+          )
+          check(
+            b.role !== 'Owner',
+            'Owner accounts are provisioned separately',
+            403,
+          )
+          check(
+            !keys || b.role === 'Customer' || keys.has(b.email.toLowerCase()),
+            'Set up staff MFA on the server first',
+            422,
+          )
+          check(
+            db.one(
+              "SELECT 1 FROM sessions s JOIN users u ON u.id=s.uid WHERE s.token=? AND u.id=? AND s.expires>? AND u.enabled=1 AND u.role='Admin'",
+              token,
+              u.id,
+              Date.now(),
+            ),
+            'Please sign in again.',
+            401,
+          )
+        },
+        (newId) => {
+          if (demo && b.role === 'Finance' && b.demoPayroll === true) {
+            db.run('INSERT INTO payroll_access VALUES(?)', newId)
+            audit(db, actor(u), 'Granted demo payroll access', String(newId))
+          }
+        },
+      ),
     }),
     false,
   )
@@ -438,6 +468,11 @@ export function createApp(
   post('users/:id/toggle', admin, (u, b, id) => {
     check(u.id !== Number(id), 'You cannot deactivate your own account', 403)
     const target = byId(db, 'users', id)
+    check(
+      !db.one('SELECT 1 FROM retired_demo_accounts WHERE uid=?', target.id),
+      'Account retired',
+      403,
+    )
     check(target.role !== 'Owner', 'Access denied', 403)
     check(
       !keys ||

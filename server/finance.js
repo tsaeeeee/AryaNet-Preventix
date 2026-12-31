@@ -208,7 +208,7 @@ export function financeRoutes(app, post, db, demo, readOnly) {
   })
   app.get('/api/payroll/:id/pdf', async (req, res) => {
     const u = req.user
-    payrollAccess(db, u)
+    if (u.role !== 'Owner') payrollAccess(db, u)
     const r = byId(db, 'payroll', req.params.id)
     check(r.checker, 'Approve the payslip first', 409)
     const content =
@@ -229,7 +229,7 @@ export function financeRoutes(app, post, db, demo, readOnly) {
         ],
         demo,
       ))
-    if (!r.pdf && !readOnly)
+    if (!r.pdf && !readOnly && u.role !== 'Owner')
       db.run(
         'UPDATE payroll SET pdf=? WHERE id=? AND pdf IS NULL',
         content,
@@ -240,7 +240,8 @@ export function financeRoutes(app, post, db, demo, readOnly) {
   })
 }
 export function financeState(db, d) {
-  if (d.me.role !== 'Finance') return
+  const owner = d.me.role === 'Owner'
+  if (!owner && d.me.role !== 'Finance') return
   d.openInvoices = db.all(
     'SELECT i.id,i.price,i.customer,i.period FROM invoices i LEFT JOIN ledger l ON l.invoice=i.id WHERE l.id IS NULL ORDER BY i.period',
   )
@@ -269,7 +270,13 @@ export function financeState(db, d) {
     d.period,
     d.period,
   )
-  if (allowed(db, d.me))
+  if (owner || allowed(db, d.me))
+    d.attendance = db.all(
+      `SELECT u.id,u.name,a.scheduled,a.attended,a.leave,a.sick FROM users u
+    LEFT JOIN attendance a ON a.technician=u.id AND a.period=? WHERE u.role='Teknisi' ORDER BY u.name`,
+      d.period,
+    )
+  if (owner || allowed(db, d.me))
     d.payroll = db.all(
       'SELECT id,employee,name,position,period,base,allowance,extra,deduction,net,note,maker,checker,entry FROM payroll WHERE period=? ORDER BY employee',
       d.period,

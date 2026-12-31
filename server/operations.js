@@ -12,6 +12,7 @@ import {
   notice,
   optionalText,
 } from './core.js'
+import { recordService } from './telemetry.js'
 import { issue } from './billing.js'
 
 const subscriber = z.object({
@@ -463,7 +464,7 @@ const seconds = z.number().int().nonnegative().nullable().default(null)
 const instant = z.iso
   .datetime({ offset: true })
   .transform((v) => new Date(v).toISOString())
-export function observe(db, input, actor = 'Monitor') {
+export function observe(db, input, actor = 'Monitor', source = null) {
   const m = z
     .object({
       customer: line,
@@ -488,6 +489,7 @@ export function observe(db, input, actor = 'Monitor') {
     422,
   )
   if (prev && m.sampled <= prev.sampled) return { ignored: true }
+  if (source) recordService(db, m, source)
   const suspect =
     c.state === 'Aktif' &&
     !m.maintenance &&

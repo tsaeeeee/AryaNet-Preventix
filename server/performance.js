@@ -25,7 +25,12 @@ export function score(values) {
   }
 }
 export function attendance(db, u, b) {
-  check(u.role === 'Owner', 'Access denied', 403)
+  check(
+    u.role === 'Finance' &&
+      db.one('SELECT 1 FROM payroll_access WHERE uid=?', u.id),
+    'Payroll access required',
+    403,
+  )
   const period = z
     .string()
     .regex(/^20\d\d-(0[1-9]|1[012])$/)
@@ -69,7 +74,7 @@ export function attendance(db, u, b) {
 export function performance(db, u, period) {
   check(u.role === 'Owner', 'Access denied', 403)
   const staff = db.all(
-    "SELECT id,name,role FROM users WHERE role IN ('Sales','Partner','Teknisi','Finance') ORDER BY role,name",
+    "SELECT id,name,role FROM users WHERE role IN ('Sales','Partner','Teknisi','Finance') AND id NOT IN (SELECT uid FROM retired_demo_accounts) ORDER BY role,name",
   )
   const tasks = db.all(
     `SELECT t.*,w.started,w.finished,w.port,w.material,w.optical,a.appointment,

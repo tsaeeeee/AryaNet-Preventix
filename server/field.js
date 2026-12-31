@@ -78,6 +78,7 @@ export function importMap(db, u, b) {
 function scope(db, u, id, write = false) {
   const field = id.startsWith('JOB-')
   const t = byId(db, field ? 'field_jobs' : 'tickets', id)
+  if (!write && u.role === 'Owner') return t
   if (field)
     check(
       (u.role === 'NOCC' && u.area === t.area) ||
@@ -236,10 +237,11 @@ export function fieldRoutes(app, post, db) {
 export function fieldState(db, d) {
   const u = d.me,
     tech = u.role === 'Teknisi'
-  if (!tech && u.role !== 'NOCC') return
+  const owner = u.role === 'Owner'
+  if (!tech && !owner && u.role !== 'NOCC') return
   d.jobs = db.all(
-    `SELECT j.*,u.name FROM field_jobs j JOIN users u ON j.technician=u.id WHERE ${tech ? 'technician=?' : 'j.area=?'} AND (verified IS NULL OR strftime('%Y-%m',finished,'+7 hours')=?) ORDER BY finished DESC`,
-    tech ? u.id : u.area,
+    `SELECT j.*,u.name FROM field_jobs j JOIN users u ON j.technician=u.id WHERE ${owner ? '?=1' : tech ? 'technician=?' : 'j.area=?'} AND (verified IS NULL OR strftime('%Y-%m',finished,'+7 hours')=?) ORDER BY finished DESC`,
+    owner ? 1 : tech ? u.id : u.area,
     d.period,
   )
   if (tech)
@@ -261,7 +263,7 @@ export function fieldState(db, d) {
     t.photos = photos.get(t.id + '/' + t.technician) || []
   }
   d.assets = db.all(
-    `SELECT *,ports-used-damaged-reserved AS available FROM network_assets WHERE ${tech ? 'area IN (SELECT c.area FROM tickets t JOIN customers c ON c.id=t.customer WHERE t.technician=? AND t.closed IS NULL)' : 'area=?'} ORDER BY area,kind,name`,
-    tech ? u.id : u.area,
+    `SELECT *,ports-used-damaged-reserved AS available FROM network_assets WHERE ${owner ? '?=1' : tech ? 'area IN (SELECT c.area FROM tickets t JOIN customers c ON c.id=t.customer WHERE t.technician=? AND t.closed IS NULL)' : 'area=?'} ORDER BY area,kind,name`,
+    owner ? 1 : tech ? u.id : u.area,
   )
 }

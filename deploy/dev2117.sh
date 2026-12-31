@@ -177,7 +177,7 @@ if [[ -f $active ]]; then
 else
   if [[ ! -e $accounts ]]; then
     temp=$(mktemp "$state/accounts.XXXXXXXX")
-    for name in admin sales teknisi finance nocc customer checker; do
+    for name in admin sales teknisi finance nocc customer; do
       password=$(openssl rand -hex 16)
       printf '%s@demo.test %s\n' "$name" "$password" >> "$temp"
     done
@@ -201,4 +201,12 @@ dc "$candidate" run --rm -T --no-deps preventix node server/onboard.js demo < "$
 start "$candidate" || fail "Demo startup or HTTP checks failed"
 mv "$candidate" "$active"
 trap - EXIT
+# Preserve the old private credential list for rollback, never print passwords.
+if grep -q '^checker@demo[.]test ' "$accounts"; then
+  prior_accounts=$(mktemp "$state/retired.XXXXXXXX")
+  cp "$accounts" "$prior_accounts"
+  current_accounts=$(mktemp "$state/accounts.XXXXXXXX")
+  grep -v '^checker@demo[.]test ' "$accounts" > "$current_accounts"
+  mv "$current_accounts" "$accounts"
+fi
 success

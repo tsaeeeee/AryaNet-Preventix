@@ -21,7 +21,7 @@ export async function provisionDemo(db, password) {
     })
     db.tx(() => {
       db.run(
-        "INSERT OR IGNORE INTO payroll_access SELECT id FROM users WHERE role='Finance' AND email IN ('finance@demo.test','checker@demo.test')",
+        "INSERT OR IGNORE INTO payroll_access SELECT id FROM users WHERE role='Finance' AND email='finance@demo.test'",
       )
       const noc = db.one(
         "SELECT * FROM users WHERE email='nocc@demo.test' AND role='NOCC'",

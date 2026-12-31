@@ -1,3 +1,4 @@
+import { recordRouters, prune } from './telemetry.js'
 import { delivery } from './customer-auth.js'
 import { mkdirSync } from 'node:fs'
 import { database, addUser, localDate } from './core.js'
@@ -51,7 +52,13 @@ export async function start(demo = false) {
   )
     throw Error('No active administrator has MFA configured')
   db.run('DELETE FROM sessions')
-  const zabbix = routerCache(demo, demo ? null : parseConfig(process.env))
+  const zabbix = routerCache(
+    demo,
+    demo ? null : parseConfig(process.env),
+    (rows) => {
+      if (!readOnly && !demo) recordRouters(db, rows)
+    },
+  )
   const app = createApp(db, {
     routers: zabbix.rows,
     requireCustomerOtp: true,
@@ -67,6 +74,7 @@ export async function start(demo = false) {
   let checking = false
   async function tick() {
     void zabbix.poll()
+    if (!readOnly) prune(db)
     const day = localDate()
     if (!readOnly && day !== billed) {
       db.tx(() => cycle(db, day))

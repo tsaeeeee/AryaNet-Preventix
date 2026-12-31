@@ -1,5 +1,12 @@
 <script setup>
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import {
+  defineAsyncComponent,
+  ref,
+  computed,
+  watch,
+  onMounted,
+  onUnmounted,
+} from 'vue'
 import { useTheme } from 'vuetify'
 import {
   Menu,
@@ -24,7 +31,12 @@ import Editor from './Editor.vue'
 import Records from './Records.vue'
 import MapPanel from './MapPanel.vue'
 import Referral from './Referral.vue'
-import Conversation from './Conversation.vue'
+const Chat = defineAsyncComponent(() => import('./Chat.vue'))
+const Telemetry = defineAsyncComponent(() => import('./Telemetry.vue'))
+const chatTicket = ref(null),
+  chartChoice = ref(null),
+  refreshKey = ref(0),
+  unread = ref(0)
 const code = location.hash.match(/^#apply=([a-f0-9]{40})$/)?.[1]
 const refer = computed(
   () => location.origin + location.pathname + '#apply=' + db.value?.referral,
@@ -66,7 +78,8 @@ const links = computed(() =>
     ? pages.filter(
         (item) =>
           item[3].includes(db.value.me.role) &&
-          (item[0] !== 'Payroll' || db.value.payroll),
+          (item[0] !== 'Payroll' || db.value.payroll) &&
+          (item[0] !== 'Attendance' || db.value.attendance),
       )
     : [],
 )
@@ -76,6 +89,7 @@ const current = computed(
 const byMonth = computed(() =>
   [
     'Dashboard',
+    'Applications',
     'Invoices',
     'Cash',
     'Reports',
@@ -85,6 +99,7 @@ const byMonth = computed(() =>
     'Statements',
     'Performance',
     'Field',
+    'Attendance',
   ].includes(page.value),
 )
 watch(
@@ -96,6 +111,9 @@ watch(
   { immediate: true },
 )
 function go(p) {
+  chatTicket.value = null
+  chartChoice.value = null
+  if (p === 'Chat') unread.value = 0
   page.value = links.value.find((x) => x[0] === p)?.[0] || links.value[0][0]
   menu.value = false
   editor.value = null
@@ -108,11 +126,16 @@ async function reload(period = db.value?.period, quiet = false) {
   try {
     const previous = db.value?.me.id
     db.value = await api('state' + (period ? '?period=' + period : ''))
+    if (previous !== db.value.me.id) {
+      unread.value = 0
+      checkUnread()
+    }
+    refreshKey.value++
     if (
       previous !== db.value.me.id ||
       !links.value.some((x) => x[0] === page.value)
     )
-      go(links.value[0][0])
+      go(db.value.me.role === 'Owner' ? 'Dashboard' : links.value[0][0])
   } catch (e) {
     if (e.code === 401) {
       db.value = null
@@ -180,6 +203,18 @@ async function logout() {
   document.title = 'AryaNet Preventix'
 }
 function open(kind, item) {
+  if (kind === 'chat') {
+    go('Chat')
+    chatTicket.value = item.id
+    return
+  }
+  if (kind === 'trend') {
+    chartChoice.value = {
+      target: page.value === 'Router' ? item.name : item.customer,
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+    return
+  }
   if (
     db.value.readOnly &&
     ['toggle', 'retire', 'payout', 'payment', 'followup', 'simulate'].includes(
@@ -204,6 +239,9 @@ async function saved(result, k) {
     : db.value.period
   await reload(period)
   if (!db.value) return
+  if (k === 'observation' && result.chart) chartChoice.value = result.chart
+  if (page.value === 'Chat' && ['complaint', 'newTicket'].includes(k))
+    chatTicket.value = result.id
   if (k === 'invoice' && result.url)
     open(
       'invoice',
@@ -221,7 +259,31 @@ async function saved(result, k) {
             ? 'Customer saved · ' + result.invoice
             : 'Saved' + (result.id ? ' · ' + result.id : '')
 }
-let automatic
+let automatic,
+  chatTimer,
+  checking = false
+async function checkUnread() {
+  const user = db.value?.me
+  if (
+    checking ||
+    !user ||
+    document.hidden ||
+    db.value.readOnly ||
+    !['Admin', 'NOCC', 'Customer'].includes(user.role) ||
+    page.value === 'Chat'
+  )
+    return
+  checking = true
+  try {
+    const r = await api('chats/unread')
+    if (user.id === db.value?.me.id && page.value !== 'Chat')
+      unread.value = r.count
+  } catch (e) {
+    if (e.code === 401 && user.id === db.value?.me.id) reload()
+  } finally {
+    checking = false
+  }
+}
 onMounted(() => {
   if (code) return
   api('auth-info')
@@ -232,6 +294,7 @@ onMounted(() => {
       staffMfa.value = true
     })
   reload(undefined, true)
+  chatTimer = setInterval(checkUnread, 20000)
   automatic = setInterval(() => {
     if (
       !document.hidden &&
@@ -245,7 +308,10 @@ onMounted(() => {
       reload()
   }, 60000)
 })
-onUnmounted(() => clearInterval(automatic))
+onUnmounted(() => {
+  clearInterval(automatic)
+  clearInterval(chatTimer)
+})
 </script>
 <template>
   <v-app :class="['preventix', { night: dark, tight: compact }]">
@@ -391,8 +457,9 @@ onUnmounted(() => clearInterval(automatic))
               @click="go(item[0])"
             >
               <component :is="item[2]" :size="18" /><span>{{ item[1] }}</span
+              ><em v-if="item[0] === 'Chat' && unread">{{ unread }}</em
               ><em
-                v-if="
+                v-else-if="
                   ['Tickets', 'Assignments', 'MyTickets'].includes(item[0]) &&
                   db.tickets.some((t) => !t.closed)
                 "
@@ -452,7 +519,10 @@ onUnmounted(() => clearInterval(automatic))
           </div>
         </div>
         <div class="page">
-          <p v-if="db.readOnly" class="note">
+          <p v-if="db.me.role === 'Owner' && page !== 'Chat'" class="note">
+            Read-only · All service areas
+          </p>
+          <p v-else-if="db.readOnly && page !== 'Chat'" class="note">
             Read-only preview · Editing and automatic billing are disabled.
           </p>
           <div class="row space heading wrap">
@@ -499,7 +569,19 @@ onUnmounted(() => clearInterval(automatic))
                 >Import snapshot</v-btn
               >
               <v-btn
-                v-if="current[5] && !db.readOnly"
+                v-if="page === 'Chat' && !db.readOnly"
+                color="primary"
+                @click="
+                  open(db.me.role === 'Customer' ? 'complaint' : 'newTicket')
+                "
+                ><Plus :size="16" />New ticket</v-btn
+              >
+              <v-btn
+                v-if="
+                  current[5] &&
+                  !db.readOnly &&
+                  (page !== 'Monitor' || db.me.role === 'NOCC')
+                "
                 color="primary"
                 :disabled="busy"
                 @click="open(current[6])"
@@ -551,8 +633,26 @@ onUnmounted(() => clearInterval(automatic))
             />
           </section>
           <MapPanel v-if="page === 'Map'" :assets="db.assets" />
+          <Telemetry
+            v-if="page === 'Monitor' || page === 'Router'"
+            :key="page"
+            :db="db"
+            :router="page === 'Router'"
+            :choice="chartChoice"
+            :refresh-key="refreshKey"
+            @expired="reload()"
+          />
+          <Chat
+            v-if="page === 'Chat'"
+            :key="db.me.id"
+            :db="db"
+            :ticket="chatTicket"
+            :refresh-key="refreshKey"
+            @unread="unread = $event"
+            @expired="reload()"
+          />
           <Overview
-            v-if="page === 'Dashboard'"
+            v-else-if="page === 'Dashboard'"
             :db="db"
             @go="go"
             @open="open"
@@ -560,14 +660,8 @@ onUnmounted(() => clearInterval(automatic))
           <Records v-else :key="page" :db="db" :page="page" @open="open" />
         </div>
       </main>
-      <Conversation
-        v-if="editor?.kind === 'chat'"
-        :db="db"
-        :ticket="editor.item"
-        @close="editor = null"
-      />
       <Editor
-        v-else-if="editor"
+        v-if="editor"
         :key="editor.kind"
         v-bind="editor"
         :db="db"

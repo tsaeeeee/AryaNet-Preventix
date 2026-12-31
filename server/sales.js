@@ -92,7 +92,8 @@ export function referrer(db, code) {
 export function salesState(db, d) {
   const u = d.me
   const seller = ['Sales', 'Partner'].includes(u.role)
-  if (seller || u.role === 'Admin') {
+  const owner = u.role === 'Owner'
+  if (seller || owner || u.role === 'Admin') {
     d.applications = db.all(
       `SELECT a.*,u.name AS rep,t.id AS ticket FROM applications a JOIN users u ON u.id=a.sales
  LEFT JOIN tickets t ON t.customer=a.customer AND t.kind='PSB' AND t.source='Registrasi'
@@ -103,18 +104,20 @@ export function salesState(db, d) {
   }
   if (seller) {
     d.referral = db.one('SELECT code FROM referrals WHERE sales=?', u.id)?.code
-    if (u.role === 'Sales')
-      d.overdue = db.all(
-        `SELECT i.id,i.customer,i.period,i.price,i.due,c.name,c.phone,i.followup,i.promised,
+  }
+  if (owner || u.role === 'Sales') {
+    d.overdue = db.all(
+      `SELECT i.id,i.customer,i.period,i.price,i.due,c.name,c.phone,i.followup,i.promised,
  CAST(julianday(?)-julianday(i.due) AS INTEGER) AS days
  FROM invoices i JOIN customers c ON c.id=i.customer LEFT JOIN ledger l ON l.invoice=i.id
- WHERE c.sales=? AND i.due<? AND l.id IS NULL ORDER BY i.due`,
-        d.day,
-        u.id,
-        d.day,
-      )
+ WHERE (? OR c.sales=?) AND i.due<? AND l.id IS NULL ORDER BY i.due`,
+      d.day,
+      Number(owner),
+      u.id,
+      d.day,
+    )
   }
-  if (seller || u.role === 'Finance') {
+  if (seller || owner || u.role === 'Finance') {
     d.earnings = earnings(db, seller ? u.id : null)
     d.monthlyFee = monthlyFee
     d.held = db.all(

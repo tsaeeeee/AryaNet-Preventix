@@ -17,15 +17,7 @@ import { demoHttps } from './demo-https.js'
 // Separate from both the in-memory demo and the shared UAT entry point.
 const file = 'synthetic.sqlite'
 const appId = 0x41525944
-const accounts = [
-  'admin',
-  'sales',
-  'teknisi',
-  'finance',
-  'nocc',
-  'customer',
-  'checker',
-]
+const accounts = ['admin', 'sales', 'teknisi', 'finance', 'nocc', 'customer']
 
 export async function initializeDemo(dir, text) {
   if (readdirSync(dir).length !== 0)
@@ -34,6 +26,7 @@ export async function initializeDemo(dir, text) {
     .trim()
     .split('\n')
     .map((line) => line.split(' '))
+    .filter(([email]) => email !== 'checker@demo.test')
   const credentials = new Map(rows)
   if (
     rows.length !== accounts.length ||
@@ -64,7 +57,6 @@ export async function initializeDemo(dir, text) {
           role: 'Customer',
           customerRef: 'ARY-000001',
         },
-        { email: 'checker@demo.test', name: 'Diah Putri', role: 'Finance' },
       ])
         await addUser(db, { ...user, password: credentials.get(user.email) })
       db.tx(() => cycle(db))
@@ -93,7 +85,20 @@ export function openDemo(dir, direct = null) {
     probe.close()
   }
   const db = database(path)
-  db.run('DELETE FROM sessions')
+  db.tx(() => {
+    db.run('DELETE FROM sessions')
+    const old = db.one(
+      "SELECT id FROM users WHERE email='checker@demo.test' AND role='Finance'",
+    )
+    if (old) {
+      db.run('DELETE FROM payroll_access WHERE uid=?', old.id)
+      db.run('UPDATE users SET enabled=0 WHERE id=?', old.id)
+      db.run(
+        'INSERT OR IGNORE INTO retired_demo_accounts(uid) VALUES(?)',
+        old.id,
+      )
+    }
+  })
   const options = { demo: true, routers: routerCache(true, null).rows }
   try {
     const app = createApp(db, { ...options, secure: false })

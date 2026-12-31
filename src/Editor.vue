@@ -186,10 +186,12 @@ const options = (roles) =>
   db.users
     .filter((u) => u.enabled && roles.includes(u.role))
     .map((u) => ({ title: u.name, value: u.id }))
-const customers = db.customers.map((c) => ({
-  title: c.id + ' · ' + c.name,
-  value: c.id,
-}))
+const customers = db.customers
+  .filter((c) => k !== 'observation' || c.state === 'Aktif')
+  .map((c) => ({
+    title: c.id + ' · ' + c.name,
+    value: c.id,
+  }))
 const terminal = ['waiting', 'open'].includes(r.checkout)
 function print() {
   window.print()
@@ -280,6 +282,19 @@ async function submit(endpoint = path[k]) {
     if (k === 'invoice')
       Object.keys(payload).forEach((key) => delete payload[key])
     const res = await api(endpoint, payload)
+    if (k === 'observation') {
+      if (res.ignored)
+        throw Error(
+          'A more recent reading exists. Refresh the service before recording another sample.',
+        )
+      res.chart = {
+        target: payload.customer,
+        field:
+          ['rx', 'temp', 'sessionUptime', 'deviceUptime'].find(
+            (key) => payload[key] != null,
+          ) || (payload.optic === 'LOS' ? 'optic' : 'ppp'),
+      }
+    }
     emit('saved', res, k)
   } catch (e) {
     error.value = e.message
@@ -367,7 +382,7 @@ async function submit(endpoint = path[k]) {
             />
             <v-text-field v-model="f.area" label="Area" required />
             <v-text-field
-              v-if="fin"
+              v-if="fin || db.me.role === 'Owner'"
               v-model="f.pppoe"
               label="PPPoE username (optional)"
             />
@@ -435,10 +450,11 @@ async function submit(endpoint = path[k]) {
                 )
               "
             />
-            <template v-if="fin">
+            <template v-if="fin || db.me.role === 'Owner'">
               <v-select
                 v-model="f.sales"
                 label="Sales rep (optional)"
+                :readonly="!!readonly"
                 :items="options(['Sales', 'Partner'])"
                 clearable
               />
@@ -868,8 +884,7 @@ async function submit(endpoint = path[k]) {
               · {{ r.coverage }}% data coverage
             </p>
             <div class="row space" v-for="(n, i) of r.values" :key="i">
-              <span>{{ indicators[i] }}</span
-              ><b>{{
+              <span>{{ indicators[i] }}</span><b>{{
                 n == null
                   ? 'No data'
                   : i === 3
@@ -1017,12 +1032,12 @@ async function submit(endpoint = path[k]) {
           <div class="row space">
             <b>{{ r.id }} · {{ r.title }}</b
             ><button
-              v-if="noc"
+              v-if="noc || db.me.role === 'Owner'"
               class="text-link"
               type="button"
               @click="emit('open', 'chat', r)"
             >
-              Conversation
+              Chat
             </button>
           </div>
           <p>
@@ -1103,7 +1118,7 @@ async function submit(endpoint = path[k]) {
           <p class="note">
             {{
               r.sampled
-                ? 'Last sample  · Inform | · ACS inform ' +
+                ? 'Last sample · ' +
                   fmt(r.sampled, true) +
                   ' · Inform ' +
                   fmt(r.lastInform, true)
@@ -1240,6 +1255,11 @@ async function submit(endpoint = path[k]) {
                 'Customer',
               ])
             "
+          />
+          <v-checkbox
+            v-if="db.demo && f.role === 'Finance'"
+            label="Grant payroll and attendance access in this demo"
+            v-model="f.demoPayroll"
           />
           <template v-if="f.role === 'NOCC'">
             <v-text-field label="Customer area" v-model="f.area" required />

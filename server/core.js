@@ -145,7 +145,13 @@ export const userInput = z.object({
   password: z.string().min(12).max(160),
 })
 const derive = promisify(scrypt)
-export async function addUser(db, input, actor = 'System', confirm = () => {}) {
+export async function addUser(
+  db,
+  input,
+  actor = 'System',
+  confirm = () => {},
+  afterCreate = () => {},
+) {
   const u = userInput.parse(input),
     salt = randomBytes(18).toString('hex')
   const hash = salt + ':' + (await derive(u.password, salt, 64)).toString('hex')
@@ -171,6 +177,7 @@ export async function addUser(db, input, actor = 'System', confirm = () => {}) {
       noc ? u.area : null,
       noc ? u.site || null : null,
     )
+    afterCreate(id)
     audit(db, actor, 'Created account · ' + labelFor(u.role), String(id))
     return id
   })

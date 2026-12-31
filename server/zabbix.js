@@ -75,7 +75,8 @@ export async function readRouters(config, send = fetch) {
         String(i.state) === '0' &&
         Number(i.lastclock) > 0 &&
         Number(i.lastclock) <= Date.now() / 1000 + 30 &&
-        i.lastvalue !== '' &&
+        (typeof i.lastvalue === 'number' ||
+          (typeof i.lastvalue === 'string' && i.lastvalue.trim() !== '')) &&
         Number.isFinite(+i.lastvalue) &&
         +i.lastvalue >= 0,
     )
@@ -87,13 +88,18 @@ export async function readRouters(config, send = fetch) {
       uptime,
       rx,
       tx,
+      clocks: {
+        uptime: +entries[0].lastclock * 1000,
+        rx: +entries[1].lastclock * 1000,
+        tx: +entries[2].lastclock * 1000,
+      },
       sampled: new Date(
         Math.min(...entries.map((i) => Number(i.lastclock))) * 1000,
       ).toISOString(),
     }
   })
 }
-export function routerCache(demo, config) {
+export function routerCache(demo, config, record = () => {}) {
   let rows = demo
     ? [
         {
@@ -122,6 +128,7 @@ export function routerCache(demo, config) {
       busy = true
       try {
         rows = await readRouters(config)
+        record(rows)
       } catch {
         console.warn(
           'Unable to read Zabbix. Check connectivity, the token and item permissions.',
