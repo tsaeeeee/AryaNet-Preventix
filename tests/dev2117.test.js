@@ -73,11 +73,21 @@ test('2117 seeds once, scopes all seven logins, preserves edits and revokes sess
     const route = 'http://127.0.0.1:' + server.address().port + '/api/'
     assert.equal((await fetch(route + 'state')).status, 401)
     for (const [email, password] of credentials) {
-      const login = await fetch(route + 'login', {
+      let login = await fetch(route + 'login', {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-preventix': '1' },
         body: JSON.stringify({ email, password }),
       })
+      if (email === 'customer@demo.test') {
+        assert.equal(login.status, 202)
+        assert.equal(login.headers.get('set-cookie'), null)
+        const { challenge, simulation } = await login.json()
+        login = await fetch(route + 'login', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-preventix': '1' },
+          body: JSON.stringify({ email, password, challenge, otp: simulation }),
+        })
+      }
       assert.equal(login.status, 200)
       const cookie = login.headers.get('set-cookie').split(';')[0]
       const state = await (

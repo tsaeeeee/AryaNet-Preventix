@@ -1168,3 +1168,115 @@ dd {
     --dim: #333;
   }
 }
+
+.extras {
+  padding: 18px 22px;
+  gap: 14px;
+}
+.grow {
+  flex: 1;
+  min-width: 150px;
+}
+.grow small,
+.map-info small {
+  display: block;
+  margin-top: 5px;
+}
+.stats.row {
+  flex-wrap: wrap;
+}
+.stats.row > div {
+  flex-basis: 132px;
+}
+.map-info p {
+  overflow-wrap: anywhere;
+}
+.share {
+  background: #086f54;
+  color: white;
+  padding: 10px 16px;
+  border-radius: 9px;
+  text-decoration: none;
+  font-weight: 700;
+}
+.referral {
+  background: var(--soft);
+  border-radius: 8px;
+  width: 100%;
+  padding: 10px;
+  color: var(--dim);
+}
+.intake {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 22px;
+}
+.intake form {
+  width: min(100%, 460px);
+  padding: 30px;
+  display: grid;
+  gap: 18px;
+}
+.thread {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.thread article {
+  max-width: 87%;
+  border-radius: 14px 14px 14px 0;
+  padding: 10px 15px;
+  background: var(--soft);
+  align-self: flex-start;
+}
+.thread .mine {
+  background: var(--focus);
+  align-self: flex-end;
+  border-radius: 14px 14px 0 14px;
+}
+.thread p {
+  white-space: pre-wrap;
+}
+.map {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(210px, 30%);
+  align-items: center;
+}
+.map svg {
+  background: var(--soft);
+  width: 100%;
+  height: 100%;
+  min-height: 200px;
+}
+.map svg g {
+  cursor: pointer;
+}
+.map-info {
+  display: grid;
+  gap: 9px;
+  padding: 22px;
+  overflow-wrap: anywhere;
+}
+.evidence {
+  display: grid;
+  gap: 10px;
+}
+.evidence img {
+  object-fit: cover;
+  border-radius: 9px;
+}
+.job-upload {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+@media (max-width: 870px) {
+  .map {
+    grid-template-columns: 1fr;
+  }
+  .map svg {
+    min-height: 0;
+  }
+}

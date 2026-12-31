@@ -32,9 +32,16 @@ test('navigation for each role has valid rows, allowed pages and empty states', 
       Array.isArray(roles) &&
         roles.length &&
         roles.every((r) =>
-          ['Admin', 'Finance', 'Sales', 'Customer', 'Teknisi', 'NOCC'].includes(
-            r,
-          ),
+          [
+            'Admin',
+            'Finance',
+            'Sales',
+            'Customer',
+            'Teknisi',
+            'NOCC',
+            'Owner',
+            'Partner',
+          ].includes(r),
         ),
       title,
     )

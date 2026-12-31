@@ -5,13 +5,13 @@ import { z } from 'zod'
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 
-// v0.1 used a four-role CHECK. Rebuild only this table, preserving IDs,
+// Earlier schemas restricted the role list. Rebuild only this table, preserving IDs,
 // foreign keys and password hashes. Old sessions must sign in again.
 function initialize(db, schema) {
   const version = db.prepare('PRAGMA user_version').get().user_version
-  if (version > 1) throw Error('Database schema is newer than this application')
+  if (version > 2) throw Error('Database schema is newer than this application')
   const legacy =
-    version === 0 &&
+    version < 2 &&
     db
       .prepare(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='users'",
@@ -28,8 +28,11 @@ function initialize(db, schema) {
         schema.indexOf('CREATE TABLE IF NOT EXISTS sessions('),
       )
       db.exec(ddl.replace('IF NOT EXISTS users(', 'users_v1('))
-      db.exec(`INSERT INTO users_v1(id,name,email,role,hash,enabled)
-        SELECT id,name,email,role,hash,enabled FROM users;
+      const fields =
+        'id,name,email,role,hash,enabled' +
+        (version === 1 ? ',customerRef,area,site' : '')
+      db.exec(`INSERT INTO users_v1(${fields})
+        SELECT ${fields} FROM users;
         DELETE FROM sessions;
         DROP TABLE users;
         ALTER TABLE users_v1 RENAME TO users;`)
@@ -37,7 +40,7 @@ function initialize(db, schema) {
     db.exec(schema.slice(begin))
     if (db.prepare('PRAGMA foreign_key_check').get())
       throw Error('Inconsistent database references')
-    db.exec('PRAGMA user_version=1; COMMIT')
+    db.exec('PRAGMA user_version=2; COMMIT')
   } catch (err) {
     db.exec('ROLLBACK')
     throw err
@@ -126,7 +129,16 @@ export function notice(db, event, entity, target, message) {
 export const userInput = z.object({
   name: line,
   email: z.email().toLowerCase(),
-  role: z.enum(['Admin', 'Finance', 'Sales', 'Teknisi', 'NOCC', 'Customer']),
+  role: z.enum([
+    'Admin',
+    'Finance',
+    'Sales',
+    'Teknisi',
+    'NOCC',
+    'Customer',
+    'Partner',
+    'Owner',
+  ]),
   customerRef: line.optional(),
   area: line.optional(),
   site: line.optional(),

@@ -41,6 +41,17 @@ function add(name) {
     withFileTypes: true,
   })) {
     const path = join(file.parentPath, file.name)
+    if (
+      ['@pdf-lib/upng', '@pdf-lib/standard-fonts', 'pako'].includes(name) &&
+      path.startsWith(dir + '/dist/')
+    )
+      continue
+    if (
+      name === 'pdf-lib' &&
+      !path.startsWith(dir + '/cjs/') &&
+      file.parentPath !== dir
+    )
+      continue
     assert(
       !file.isSymbolicLink() &&
         !path.endsWith('.node') &&
@@ -66,7 +77,15 @@ function add(name) {
 }
 
 try {
-  for (const dep of ['express', 'express-rate-limit', 'helmet', 'zod']) add(dep)
+  for (const dep of [
+    'express',
+    'express-rate-limit',
+    'helmet',
+    'zod',
+    'pdf-lib',
+    'jpeg-js',
+  ])
+    add(dep)
   for (const dep of [
     'vue',
     'vuetify',

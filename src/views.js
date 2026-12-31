@@ -28,6 +28,35 @@ export const pages = [
     'Report an issue',
     'complaint',
   ],
+  [
+    'Applications',
+    'Applications',
+    ClipboardList,
+    ['Sales', 'Partner'],
+    'Sales',
+    'New application',
+    'customer',
+  ],
+  ['Collections', 'Overdue accounts', ReceiptText, ['Sales'], 'Sales'],
+  ['Review', 'Coverage review', ClipboardList, ['Admin'], 'Operations'],
+  [
+    'ServiceDesk',
+    'Service tickets',
+    MessagesSquare,
+    ['Admin'],
+    'Operations',
+    'New ticket',
+    'newTicket',
+  ],
+  [
+    'Performance',
+    'Performance',
+    LayoutDashboard,
+    ['Owner'],
+    'Owner',
+    'Import attendance',
+    'attendance',
+  ],
   ['Assignments', 'My assignments', ClipboardList, ['Teknisi'], 'Field work'],
 
   [
@@ -49,6 +78,18 @@ export const pages = [
     'Issue invoices',
     'cycle',
   ],
+  ['Statements', 'Monthly report', NotebookText, fin, 'Finance'],
+  ['Bills', 'Recurring bills', ReceiptText, fin, 'Finance', 'Add bill', 'bill'],
+  [
+    'Petty',
+    'Operational cash',
+    Wallet,
+    fin,
+    'Finance',
+    'Transfer funds',
+    'transfer',
+  ],
+  ['Payroll', 'Payroll', Users, fin, 'Finance', 'Prepare payslip', 'payroll'],
   ['Cash', 'Cash flow', Wallet, fin, 'Finance', 'Record transaction', 'cash'],
   [
     'Tickets',
@@ -78,9 +119,18 @@ export const pages = [
     'New report',
     'report',
   ],
+  ['Field', 'Field reports', ClipboardList, ['Teknisi', 'NOCC'], 'Operations'],
+  ['Map', 'Network map', RadioTower, ['NOCC', 'Teknisi'], 'Operations'],
+  [
+    'Earnings',
+    'Sales fees',
+    BadgePercent,
+    ['Sales', 'Partner', 'Finance'],
+    'Operations',
+  ],
   [
     'Sales',
-    'Sales & commissions',
+    'Legacy commissions',
     BadgePercent,
     [...fin, 'Sales'],
     'Operations',
@@ -146,6 +196,324 @@ export function view(db, page) {
   })
   const active = customers.filter((c) => c.state === 'Aktif')
   switch (page) {
+    case 'Performance': {
+      const list = db.performance || []
+      return table(
+        ['Employee', 'Team', 'Activity', 'Coverage', 'Score'],
+        list.map((p) => {
+          const tech = p.role === 'Teknisi'
+          const summary = tech
+            ? p.total + ' jobs'
+            : p.role === 'Finance'
+              ? p.total + ' entries · ' + p.checked + ' checked'
+              : p.total + ' submitted · ' + p.rejected + ' rejected'
+          return row(
+            p,
+            [
+              [p.name, 'ID ' + p.id],
+              labelFor(p.role),
+              summary,
+              tech ? p.coverage + '%' : '—',
+              tech
+                ? p.score == null
+                  ? 'Incomplete'
+                  : p.score + (p.provisional ? ' *' : '')
+                : 'Targets pending',
+            ],
+            null,
+            'employee',
+            'View',
+          )
+        }),
+        [],
+        'Private to Owner. A technical score requires 80% of the weighted data. * Repeat incidents are observed for 30 days. Sales and Finance show activity until their targets are approved.',
+      )
+    }
+    case 'Field':
+      return table(
+        ['Task', 'Technician', 'Location', 'Finished', 'Status'],
+        (db.jobs || []).map((j) => {
+          const status = j.verified ? 'Verified' : 'Pending'
+          return row(
+            j,
+            [
+              [j.category, j.id],
+              j.name,
+              [j.location, j.area],
+              fmt(j.finished, true),
+              status,
+            ],
+            status,
+            'job',
+            'Open',
+          )
+        }),
+        [],
+        'This month’s verified work and all pending reports. Add a report for work outside a ticket, then attach field photos.',
+      )
+    case 'Map':
+      return table(
+        ['Site', 'Type', 'Capacity', 'Free', 'Status', 'Sample'],
+        (db.assets || []).map((a) => {
+          const status =
+            a.kind === 'OLT' && Date.now() - Date.parse(a.sampled) > 300000
+              ? 'Stale'
+              : a.status
+          return row(
+            { ...a, id: a.area + '/' + a.name },
+            [
+              [a.name, a.area],
+              a.kind,
+              a.ports,
+              a.available,
+              status,
+              fmt(a.sampled, true),
+            ],
+            status,
+            'asset',
+            'Details',
+          )
+        }),
+        [],
+        'Read-only snapshots. OLT samples older than five minutes are marked stale. Map coordinates stay inside Preventix.',
+      )
+    case 'Bills': {
+      const list = db.bills || [],
+        open = list.filter((b) => !b.entry)
+      return table(
+        ['Bill', 'Due', 'Amount', 'Entry', 'Status'],
+        list.map((b) => {
+          const status = b.entry
+            ? 'Paid'
+            : b.due < db.day
+              ? 'Overdue'
+              : 'Outstanding'
+          return row(
+            b,
+            [b.name, fmt(b.due), rp(b.amount), b.entry, status],
+            status,
+            !b.entry ? 'billPay' : null,
+            !b.entry ? 'Record payment' : '',
+          )
+        }),
+        [
+          ['Monthly obligations', rp(sum(list))],
+          ['Outstanding', rp(sum(open))],
+        ],
+        'Each bill repeats monthly. Only a recorded payment affects cash flow. Use Payroll for individual salaries.',
+      )
+    }
+    case 'Petty': {
+      const list = db.balances || []
+      return table(
+        ['Reference', 'Date', 'From', 'To', 'Amount', 'Recorded by'],
+        (db.transfers || []).map((t) =>
+          row(t, [
+            [t.reference, t.id],
+            fmt(t.date),
+            t.origin,
+            t.destination,
+            rp(t.amount),
+            t.name,
+          ]),
+        ),
+        [
+          ['Opening', rp(sum(list, 'opening'))],
+          ['Cash in', rp(sum(list, 'incoming'))],
+          ['Cash out', rp(sum(list, 'outgoing'))],
+          ['Closing', rp(sum(list, 'balance'))],
+        ],
+        'Cash entries are grouped by cashier name. Transfers move funds between custodians and do not change company revenue.',
+      )
+    }
+    case 'Payroll': {
+      const list = db.payroll || []
+      return table(
+        ['Employee', 'Position', 'Base pay', 'Net pay', 'Status'],
+        list.map((p) => {
+          const status = p.entry ? 'Paid' : p.checker ? 'Approved' : 'Draft'
+          return row(
+            p,
+            [[p.name, p.employee], p.position, rp(p.base), rp(p.net), status],
+            status,
+            'slip',
+            'Review',
+          )
+        }),
+        [
+          ['Employees', list.length],
+          ['Net payroll', rp(sum(list, 'net'))],
+          [
+            'Paid',
+            rp(
+              sum(
+                list.filter((p) => p.entry),
+                'net',
+              ),
+            ),
+          ],
+        ],
+        'A second payroll officer must approve before payment or printing.',
+      )
+    }
+    case 'Statements': {
+      const items = new Map()
+      for (const l of ledger) {
+        const key = l.invoice ? 'Subscriptions' : l.category
+        const group = items.get(key) || {
+          id: key,
+          n: 0,
+          income: 0,
+          expenses: 0,
+        }
+        group.n++
+        if (l.amount > 0) group.income += l.amount
+        else group.expenses -= l.amount
+        items.set(key, group)
+      }
+      const open = invoices.filter((i) => !i.payment)
+      return table(
+        ['Category', 'Transactions', 'Cash in', 'Cash out', 'Net flow'],
+        Array.from(items.values(), (g) =>
+          row(g, [
+            g.id,
+            g.n,
+            rp(g.income),
+            rp(g.expenses),
+            rp(g.income - g.expenses),
+          ]),
+        ),
+        [
+          ['Invoiced', rp(sum(invoices, 'price'))],
+          ['Outstanding', rp(sum(open, 'price'))],
+          [
+            'Overdue',
+            rp(
+              sum(
+                open.filter((i) => i.due < db.day),
+                'price',
+              ),
+            ),
+          ],
+          ['Net flow', rp(sum(ledger))],
+        ],
+        'Billing totals follow the invoice period. Cash flow follows the payment date. Internal transfers are excluded.',
+      )
+    }
+    case 'Review':
+    case 'Applications': {
+      const list = db.applications || [],
+        admin = page === 'Review'
+      const monthRows = list.filter((a) =>
+        new Date(Date.parse(a.submitted) + 25200000)
+          .toISOString()
+          .startsWith(db.period),
+      )
+      return table(
+        ['Application', 'Area', 'Plan', 'Submitted', 'Status'],
+        list.map((a) =>
+          row(
+            a,
+            [
+              [a.name, a.id + ' · ' + (admin ? a.rep : a.source)],
+              a.area,
+              [a.plan, rp(a.price)],
+              fmt(a.submitted, true),
+              a.decision,
+            ],
+            a.decision,
+            admin && a.decision === 'Pending' ? 'review' : 'application',
+            admin && a.decision === 'Pending' ? 'Review' : 'Details',
+            a.ticket,
+          ),
+        ),
+        [
+          ['Submitted this month', monthRows.length],
+          ...['Pending', 'Approved', 'Rejected'].map((d) => [
+            d,
+            list.filter((a) => a.decision === d).length,
+          ]),
+          ...(!admin && db.overdue
+            ? [
+                [
+                  'Overdue accounts',
+                  new Set(db.overdue.map((i) => i.customer)).size,
+                ],
+              ]
+            : []),
+        ],
+        'Every submission counts toward activity. Only approved applications create an installation ticket.',
+      )
+    }
+    case 'Collections': {
+      const list = db.overdue || []
+      return table(
+        ['Customer', 'WhatsApp', 'Invoice', 'Due date', 'Balance', 'Follow-up'],
+        list.map((i) =>
+          row(
+            i,
+            [
+              [i.name, i.customer],
+              i.phone,
+              [i.id, i.period],
+              [fmt(i.due), i.days + ' days overdue'],
+              rp(i.price),
+              labelFor(i.followup),
+            ],
+            labelFor(i.followup),
+          ),
+        ),
+        [
+          ['Overdue invoices', list.length],
+          ['Amount overdue', rp(sum(list, 'price'))],
+        ],
+        'All outstanding periods for your accounts. Finance records payments.',
+      )
+    }
+    case 'Earnings': {
+      const fees = db.earnings || [],
+        held = db.held || []
+      return table(
+        ['Customer', 'Sales rep', 'Fee', 'Period', 'Amount', 'Status'],
+        [
+          ...held.map((i) => ({
+            ...i,
+            id: i.invoice,
+            kind: 'Monthly',
+            amount: db.monthlyFee,
+          })),
+          ...fees,
+        ].map((f) => {
+          const pay = f.status === 'Ready to pay' && db.me.role === 'Finance'
+          return row(
+            f,
+            [
+              [f.name, f.invoice],
+              f.rep,
+              f.kind,
+              month(f.period),
+              rp(f.amount),
+              f.status,
+            ],
+            f.status,
+            pay ? 'payout' : null,
+            pay ? 'Pay' : '',
+            f.id,
+          )
+        }),
+        [
+          ['Awaiting payment', rp(held.length * (db.monthlyFee || 0))],
+          [
+            'Ready to pay',
+            rp(sum(fees.filter((f) => f.status === 'Ready to pay'))),
+          ],
+          ['Paid out', rp(sum(fees.filter((f) => f.payout)))],
+        ],
+        'Monthly fee · ' +
+          rp(db.monthlyFee || 0) +
+          ' for 12 billing periods from the month after activation. A second Finance user must reconcile the receipt. The fifth acquisition includes the monthly tier adjustment.',
+      )
+    }
     case 'Service':
       return table(
         ['Service ID', 'Customer', 'Plan', 'Monthly fee', 'Status'],
@@ -184,6 +552,8 @@ export function view(db, page) {
               fmt(t.closed, true),
             ],
             labelFor(t.status),
+            'chat',
+            'Conversation',
           ),
         ),
       )
@@ -337,6 +707,7 @@ export function view(db, page) {
         ],
         'Cash flow uses the transaction date. Search by cashier name to review cash deposits.',
       )
+    case 'ServiceDesk':
     case 'Assignments':
     case 'Tickets':
       return table(
@@ -352,7 +723,7 @@ export function view(db, page) {
               labelFor(t.status),
             ],
             labelFor(t.status),
-            'ticket',
+            page === 'ServiceDesk' ? 'chat' : 'ticket',
             'Open',
             t.customer,
           ),
@@ -486,7 +857,7 @@ export function view(db, page) {
     case 'Sales': {
       const payouts = Object.fromEntries(sales.map((s) => [s.customer, s]))
       const rows = customers
-        .filter((c) => c.sales)
+        .filter((c) => c.sales && c.commission)
         .map((c) => {
           const s = payouts[c.id],
             state = s?.payout
@@ -568,8 +939,14 @@ export function view(db, page) {
               u.enabled ? 'Active' : 'Inactive',
             ],
             u.enabled ? 'Active' : 'Inactive',
-            u.id !== db.me.id ? 'toggle' : null,
-            u.id === db.me.id ? 'You' : u.enabled ? 'Deactivate' : 'Activate',
+            u.id !== db.me.id && u.role !== 'Owner' ? 'toggle' : null,
+            u.role === 'Owner'
+              ? 'Protected'
+              : u.id === db.me.id
+                ? 'You'
+                : u.enabled
+                  ? 'Deactivate'
+                  : 'Activate',
           ),
         ),
       )

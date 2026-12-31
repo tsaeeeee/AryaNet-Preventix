@@ -189,6 +189,15 @@ else
   dc "$candidate" run --rm -T --no-deps preventix node server/dev2117.js init < "$accounts"
   trap recover EXIT
 fi
+owner="$state/owner.txt"
+if [[ ! -e $owner ]]; then
+  temp=$(mktemp "$state/owner.XXXXXXXX")
+  printf 'owner@demo.test %s\n' "$(openssl rand -hex 16)" > "$temp"
+  mv "$temp" "$owner"
+fi
+[[ -s $owner && -O $owner && ! -L $owner ]] || fail "Invalid demo owner file"
+chmod 600 "$owner"
+dc "$candidate" run --rm -T --no-deps preventix node server/onboard.js demo < "$owner"
 start "$candidate" || fail "Demo startup or HTTP checks failed"
 mv "$candidate" "$active"
 trap - EXIT

@@ -22,7 +22,31 @@ import { api, initials, month, labelFor } from './format.js'
 import Overview from './Overview.vue'
 import Editor from './Editor.vue'
 import Records from './Records.vue'
+import MapPanel from './MapPanel.vue'
+import Referral from './Referral.vue'
+import Conversation from './Conversation.vue'
+const code = location.hash.match(/^#apply=([a-f0-9]{40})$/)?.[1]
+const refer = computed(
+  () => location.origin + location.pathname + '#apply=' + db.value?.referral,
+)
+async function createLink() {
+  if (
+    db.value.referral &&
+    !confirm('Replace your current link? The old link will stop working.')
+  )
+    return
+  busy.value = true
+  try {
+    await api('referral', {})
+    await reload()
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    busy.value = false
+  }
+}
 const theme = useTheme()
+const challenge = ref(null)
 const staffMfa = ref(false),
   otp = ref('')
 const db = ref(null),
@@ -38,13 +62,30 @@ const toast = ref(''),
   compact = ref(false),
   dark = ref(localStorage.getItem('night') === 'true')
 const links = computed(() =>
-  db.value ? pages.filter((item) => item[3].includes(db.value.me.role)) : [],
+  db.value
+    ? pages.filter(
+        (item) =>
+          item[3].includes(db.value.me.role) &&
+          (item[0] !== 'Payroll' || db.value.payroll),
+      )
+    : [],
 )
 const current = computed(
   () => links.value.find((item) => item[0] === page.value) || links.value[0],
 )
 const byMonth = computed(() =>
-  ['Dashboard', 'Invoices', 'Cash', 'Reports'].includes(page.value),
+  [
+    'Dashboard',
+    'Invoices',
+    'Cash',
+    'Reports',
+    'Bills',
+    'Petty',
+    'Payroll',
+    'Statements',
+    'Performance',
+    'Field',
+  ].includes(page.value),
 )
 watch(
   dark,
@@ -87,16 +128,28 @@ function shift(n) {
   const [y, m] = db.value.period.split('-').map(Number)
   reload(new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7))
 }
+function resetChallenge() {
+  challenge.value = null
+  otp.value = ''
+  error.value = ''
+}
 async function login() {
   if (busy.value) return
   error.value = ''
   busy.value = true
   try {
-    await api('login', {
+    const result = await api('login', {
+      challenge: challenge.value?.challenge,
       email: email.value.trim(),
       password: password.value,
       otp: otp.value,
     })
+    if (result.challenge) {
+      challenge.value = result
+      otp.value = ''
+      return
+    }
+    challenge.value = null
     password.value = ''
     otp.value = ''
     await reload()
@@ -139,7 +192,14 @@ function open(kind, item) {
 async function saved(result, k) {
   const invoice = editor.value?.item?.id
   editor.value = null
-  const period = ['cash', 'payout', 'customer', 'cycle', 'report'].includes(k)
+  const period = [
+    'cash',
+    'payout',
+    'customer',
+    'cycle',
+    'report',
+    'field',
+  ].includes(k)
     ? db.value.day.slice(0, 7)
     : db.value.period
   await reload(period)
@@ -150,17 +210,20 @@ async function saved(result, k) {
       db.value.invoices.find((i) => i.id === invoice),
     )
   toast.value =
-    k === 'cycle'
-      ? result.count +
-        (result.count === 1 ? ' new invoice issued' : ' new invoices issued')
-      : result.status === 'unpaid'
-        ? 'Payment not yet verified'
-        : result.invoice
-          ? 'Customer saved · ' + result.invoice
-          : 'Saved' + (result.id ? ' · ' + result.id : '')
+    result.id?.toString().startsWith('APP-') && k === 'customer'
+      ? 'Submitted for coverage review · ' + result.id
+      : k === 'cycle'
+        ? result.count +
+          (result.count === 1 ? ' new invoice issued' : ' new invoices issued')
+        : result.status === 'unpaid'
+          ? 'Payment not yet verified'
+          : result.invoice
+            ? 'Customer saved · ' + result.invoice
+            : 'Saved' + (result.id ? ' · ' + result.id : '')
 }
 let automatic
 onMounted(() => {
+  if (code) return
   api('auth-info')
     .then((info) => {
       staffMfa.value = info.staffMfa
@@ -186,7 +249,8 @@ onUnmounted(() => clearInterval(automatic))
 </script>
 <template>
   <v-app :class="['preventix', { night: dark, tight: compact }]">
-    <div v-if="!db" class="login">
+    <Referral v-if="code" :code="code" />
+    <div v-else-if="!db" class="login">
       <aside class="cover">
         <svg viewBox="0 0 700 540" aria-hidden="true" fill="none">
           <defs>
@@ -241,6 +305,7 @@ onUnmounted(() => clearInterval(automatic))
             v-model="email"
             type="email"
             autocomplete="username"
+            :readonly="!!challenge"
             label="Email address"
             required
           />
@@ -249,6 +314,7 @@ onUnmounted(() => clearInterval(automatic))
               v-model="password"
               :type="shown ? 'text' : 'password'"
               autocomplete="current-password"
+              :readonly="!!challenge"
               label="Password"
               required
             />
@@ -262,17 +328,39 @@ onUnmounted(() => clearInterval(automatic))
             </button>
           </div>
           <v-text-field
-            v-if="staffMfa"
-            label="Staff authentication code"
+            v-if="staffMfa || challenge"
+            :label="
+              challenge
+                ? 'WhatsApp verification code'
+                : 'Staff authentication code'
+            "
             autocomplete="one-time-code"
             inputmode="numeric"
             maxlength="6"
             v-model="otp"
           />
-          <small v-if="staffMfa">Customers can leave this field blank.</small>
+          <p class="note" v-if="challenge">
+            {{
+              challenge.simulation
+                ? 'Demo only · No WhatsApp sent. Use ' + challenge.simulation
+                : 'Enter the six-digit code sent to your registered WhatsApp number.'
+            }}
+            Valid for five minutes.
+          </p>
+          <button
+            type="button"
+            class="text-link"
+            v-if="challenge"
+            @click="resetChallenge"
+          >
+            Back to sign-in or request a new code
+          </button>
+          <small v-else-if="staffMfa"
+            >Customers can leave this field blank.</small
+          >
           <p v-if="error" class="red" role="alert">{{ error }}</p>
           <v-btn type="submit" color="primary" block height="46" :loading="busy"
-            >Sign in <ArrowRight :size="17"
+            >{{ challenge ? 'Verify code' : 'Sign in' }} <ArrowRight :size="17"
           /></v-btn>
         </form>
       </div>
@@ -397,6 +485,20 @@ onUnmounted(() => clearInterval(automatic))
                 </button>
               </div>
               <v-btn
+                v-if="
+                  page === 'Field' && db.me.role === 'Teknisi' && !db.readOnly
+                "
+                color="primary"
+                @click="open('field')"
+                ><Plus :size="16" />New field report</v-btn
+              >
+              <v-btn
+                v-if="page === 'Map' && db.me.role === 'NOCC' && !db.readOnly"
+                color="primary"
+                @click="open('network')"
+                >Import snapshot</v-btn
+              >
+              <v-btn
                 v-if="current[5] && !db.readOnly"
                 color="primary"
                 :disabled="busy"
@@ -406,6 +508,49 @@ onUnmounted(() => clearInterval(automatic))
             </div>
           </div>
           <p v-if="error" class="red" role="alert">{{ error }}</p>
+          <section
+            v-if="page === 'Applications' && !db.readOnly"
+            class="panel extras row wrap"
+          >
+            <div class="grow">
+              <b>Refer a customer</b
+              ><small>{{
+                db.referral
+                  ? 'Share your coverage request form.'
+                  : 'Create a link to track applications from referrals.'
+              }}</small>
+            </div>
+            <button
+              class="secondary-action"
+              :disabled="busy"
+              @click="createLink"
+            >
+              {{ db.referral ? 'Replace link' : 'Create link' }}
+            </button>
+            <a
+              class="share"
+              v-if="db.referral"
+              rel="noreferrer noopener"
+              target="_blank"
+              :href="
+                'https://wa.me/?text=' +
+                encodeURIComponent(
+                  'Check AryaNet coverage and request installation here · ' +
+                    refer,
+                )
+              "
+              >Share via WhatsApp</a
+            >
+            <input
+              v-if="db.referral"
+              aria-label="Referral link"
+              class="referral"
+              readonly
+              :value="refer"
+              @click="$event.target.select()"
+            />
+          </section>
+          <MapPanel v-if="page === 'Map'" :assets="db.assets" />
           <Overview
             v-if="page === 'Dashboard'"
             :db="db"
@@ -415,8 +560,14 @@ onUnmounted(() => clearInterval(automatic))
           <Records v-else :key="page" :db="db" :page="page" @open="open" />
         </div>
       </main>
+      <Conversation
+        v-if="editor?.kind === 'chat'"
+        :db="db"
+        :ticket="editor.item"
+        @close="editor = null"
+      />
       <Editor
-        v-if="editor"
+        v-else-if="editor"
         :key="editor.kind"
         v-bind="editor"
         :db="db"

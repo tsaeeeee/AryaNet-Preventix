@@ -1,3 +1,5 @@
+import { performance } from './performance.js'
+import { salesState } from './sales.js'
 import { check, localDate, now, audit, Problem, byId } from './core.js'
 
 export const publicFields = 'id,name,email,role,enabled,customerRef,area,site'
@@ -46,7 +48,11 @@ export function dashboard(db, me, period, routers) {
     routers: [],
     plans: [],
   }
+  salesState(db, data)
   switch (me.role) {
+    case 'Owner':
+      data.performance = performance(db, me, period)
+      break
     case 'Customer': {
       data.customers = db.all(
         'SELECT id,name,plan,price,state FROM customers WHERE id=?',
@@ -74,8 +80,16 @@ export function dashboard(db, me, period, routers) {
       data.customers = db.all(
         'SELECT id,name,area FROM customers ORDER BY name',
       )
+      data.tickets = db.all(
+        'SELECT id,customer,priority,technician,title,status,created,closed FROM tickets ORDER BY created DESC',
+      )
       data.plans = db.all('SELECT * FROM plans ORDER BY enabled DESC,name')
       data.audit = db.all('SELECT * FROM audit ORDER BY id DESC LIMIT 500')
+      break
+    case 'Partner':
+      data.plans = db.all(
+        'SELECT id,name,price FROM plans WHERE enabled=1 ORDER BY name',
+      )
       break
     case 'Sales':
       data.users = [{ id: me.id, name: me.name }]
@@ -132,7 +146,7 @@ export function dashboard(db, me, period, routers) {
       break
     case 'Finance':
       data.users = db.all(
-        "SELECT id,name,role,enabled FROM users WHERE role='Sales' ORDER BY name",
+        "SELECT id,name,role,enabled FROM users WHERE role IN ('Sales','Partner') ORDER BY name",
       )
       data.customers = db.all('SELECT * FROM customers ORDER BY id DESC')
       data.invoices = db.all(

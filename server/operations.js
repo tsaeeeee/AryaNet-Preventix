@@ -35,37 +35,146 @@ const subscriber = z.object({
   commission: z.number().int().min(0).max(1000000000).default(0),
   state: z.enum(['Aktif', 'Pemasangan', 'Suspend', 'Nonaktif']),
 })
-export function saveCustomer(db, user, input, id = null, day = localDate()) {
-  check(
-    user.role === 'Finance' || (user.role === 'Sales' && !id),
-    'Access denied',
-    403,
+export function submitApplication(db, user, input, source = 'Direct') {
+  check(['Sales', 'Partner'].includes(user.role), 'Access denied', 403)
+  const planId = z.number().int().positive().parse(input.planId)
+  const plan = check(
+    db.one('SELECT name,price FROM plans WHERE id=? AND enabled=1', planId),
+    'This plan is inactive',
+    422,
   )
-  const old = id ? byId(db, 'customers', id) : null
-  if (user.role === 'Sales') {
-    const plan = check(
-      db.one(
-        'SELECT name,price FROM plans WHERE id=? AND enabled=1',
-        z.number().int().positive().parse(input.planId),
-      ),
-      'This plan is inactive',
+  const c = subscriber.parse({
+    ...input,
+    price: plan.price,
+    plan: plan.name,
+    sales: user.id,
+    pppoe: '',
+    commission: 0,
+    state: 'Pemasangan',
+  })
+  const id = next(db, 'APP', 6)
+  db.run(
+    'INSERT INTO applications(id,sales,source,name,phone,area,address,planId,plan,price,dueDay,submitted) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+    id,
+    user.id,
+    source,
+    c.name,
+    c.phone.replace(/^(?:[+]62|62)/, '0'),
+    c.area,
+    c.address,
+    planId,
+    c.plan,
+    c.price,
+    c.dueDay,
+    now(),
+  )
+  audit(
+    db,
+    source === 'Referral' ? 'Referral' : user.name,
+    'Submitted application',
+    id,
+  )
+  return { id }
+}
+export function review(db, user, id, input) {
+  check(user.role === 'Admin', 'Access denied', 403)
+  const a = byId(db, 'applications', id)
+  check(
+    a.decision === 'Pending',
+    'This application has already been reviewed',
+    409,
+  )
+  const { decision, reason, appointment } = z
+    .object({
+      decision: z.enum(['Approved', 'Rejected']),
+      reason: line,
+      appointment: z.iso.date().optional(),
+    })
+    .parse(input)
+  let customer = null
+  if (decision === 'Approved') {
+    check(
+      appointment && appointment >= localDate(),
+      'Select an installation date from today onwards',
       422,
     )
-    input = {
-      ...input,
-      plan: plan.name,
-      price: plan.price,
-      pppoe: '',
-      sales: user.id,
-      commission: 0,
-      state: 'Pemasangan',
-    }
+    check(
+      db.one(
+        'SELECT 1 FROM plans WHERE id=? AND enabled=1 AND name=? AND price=?',
+        a.planId,
+        a.plan,
+        a.price,
+      ),
+      'This plan has changed. Request a new application.',
+      409,
+    )
+    customer = register(
+      db,
+      user,
+      { ...a, commission: 0, state: 'Pemasangan' },
+      null,
+      localDate(),
+    ).id
   }
+  db.run(
+    'UPDATE applications SET decision=?,reviewer=?,reviewed=?,reason=?,customer=?,appointment=? WHERE id=?',
+    decision,
+    user.id,
+    now(),
+    reason,
+    customer,
+    customer ? appointment : null,
+    id,
+  )
+  audit(db, user.name, decision + ' application', id)
+  return { id, customer }
+}
+export function saveCustomer(db, user, input, id = null, day = localDate()) {
+  if (!id && ['Sales', 'Partner'].includes(user.role))
+    return submitApplication(db, user, input)
+  check(user.role === 'Finance', 'Access denied', 403)
+  if (id && db.one('SELECT id FROM applications WHERE customer=?', id)) {
+    const old = byId(db, 'customers', id)
+    check(
+      input.sales === old.sales && !input.commission,
+      'Approved sales attribution is locked',
+      409,
+    )
+  }
+  if (!id && input.sales && input.state === 'Pemasangan') {
+    const rep = check(
+      db.one(
+        "SELECT id,role FROM users WHERE id=? AND role IN ('Sales','Partner') AND enabled=1",
+        input.sales,
+      ),
+      'Sales rep unavailable',
+      422,
+    )
+    const plan = check(
+      db.one(
+        'SELECT id FROM plans WHERE name=? AND price=? AND enabled=1',
+        input.plan,
+        input.price,
+      ),
+      'Select an active catalog plan for a sales application',
+      422,
+    )
+    return submitApplication(
+      db,
+      { ...rep, name: user.name },
+      { ...input, planId: plan.id },
+      'Finance',
+    )
+  }
+  return register(db, user, input, id, day)
+}
+function register(db, user, input, id, day) {
+  const old = id ? byId(db, 'customers', id) : null
   const c = subscriber.parse(input)
   if (c.sales)
     check(
       db.one(
-        "SELECT 1 FROM users WHERE id=? AND role='Sales' AND enabled=1",
+        "SELECT 1 FROM users WHERE id=? AND role IN ('Sales','Partner') AND enabled=1",
         c.sales,
       ),
       'Sales rep unavailable',
@@ -243,6 +352,9 @@ export function updateTicket(db, user, id, input) {
       status: z.enum(['Diproses', 'Menunggu', 'Verifikasi', 'Selesai']),
       technician: z.number().int().positive(),
       revision: z.number().int(),
+      material: optionalText,
+      optical: optionalText,
+      port: optionalText,
       cause: optionalText,
       resolution: optionalText,
     })
@@ -270,7 +382,30 @@ export function updateTicket(db, user, id, input) {
       422,
     )
   }
+  if (p.status === 'Verifikasi') {
+    check(
+      db.one(
+        'SELECT 1 FROM work WHERE ticket=? AND technician=? AND started IS NOT NULL',
+        id,
+        user.id,
+      ),
+      'Select Start work before sending the report',
+      422,
+    )
+    db.run(
+      `INSERT INTO work(ticket,technician,finished,material,optical,port) VALUES(?,?,?,?,?,?)
+     ON CONFLICT(ticket) DO UPDATE SET finished=excluded.finished,material=excluded.material,optical=excluded.optical,port=excluded.port`,
+      id,
+      user.id,
+      now(),
+      p.material,
+      p.optical,
+      p.port,
+    )
+  }
   if (user.role === 'NOCC' && !done) {
+    if (t.technician !== tech.id) db.run('DELETE FROM work WHERE ticket=?', id)
+    else db.run('UPDATE work SET finished=NULL WHERE ticket=?', id)
     p.cause = t.technician === tech.id ? t.cause || '' : ''
     p.resolution = t.technician === tech.id ? t.resolution || '' : ''
   }

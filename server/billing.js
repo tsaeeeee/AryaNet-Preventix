@@ -1,3 +1,4 @@
+import { earn, earnings } from './sales.js'
 import { labelFor } from './labels.js'
 import { z } from 'zod'
 import {
@@ -178,6 +179,7 @@ export function settle(db, actor, p) {
   )
   db.run('UPDATE notices SET archived=1 WHERE entity=?', p.invoice)
   const c = byId(db, 'customers', i.customer)
+  earn(db, c, i, id, p.date)
   if (
     c.sales &&
     c.commission > 0 &&
@@ -278,4 +280,23 @@ export function payout(db, actor, id, input) {
     },
     id,
   )
+}
+
+export function payFee(db, actor, id, input) {
+  const fee = check(earnings(db, null, id)[0])
+  check(
+    fee.status === 'Ready to pay',
+    'This fee is not cleared for payout',
+    409,
+  )
+  check(input.date >= fee.paid, 'Payout cannot precede collection', 422)
+  const out = cashEntry(db, actor, {
+    ...input,
+    amount: fee.amount,
+    direction: 'Keluar',
+    category: fee.kind + ' fee ' + fee.id,
+  })
+  db.run('UPDATE earnings SET payout=? WHERE id=?', out.id, id)
+  audit(db, actor, 'Paid ' + fee.kind + ' fee', id)
+  return out
 }

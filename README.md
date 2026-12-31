@@ -169,3 +169,7 @@ Gunakan `Online`, `Offline` atau `Unknown` untuk PPPoE dan `Normal`, `LOS` atau 
 - Validasi provider pembayaran dan akses BalesOtomatis termasuk dukungan grup existing. Selesaikan proses kirim, status pengiriman dan pencegahan duplikat sebelum mengaktifkan notifikasi.
 - Hubungkan sumber MikroTik, GenieACS dan OLT melalui akses baca yang disetujui. Validasi identitas pelanggan, umur data, satuan, pemeliharaan dan alarm palsu. Tidak ada akses langsung ke perangkat dari browser.
 - Uji beban, hak akses, pencadangan, pemulihan dan pengamanan jaringan. Lakukan uji penerimaan terpisah sebelum memakai data pelanggan nyata.
+
+## Expanded UAT workflows
+
+See [the operations walkthrough](OPERATIONS.md) for the 2117 Owner account, Sales review, monthly fees, payroll permissions, field work, OTP and acceptance checks.

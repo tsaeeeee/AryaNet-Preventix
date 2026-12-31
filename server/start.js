@@ -1,3 +1,4 @@
+import { delivery } from './customer-auth.js'
 import { mkdirSync } from 'node:fs'
 import { database, addUser, localDate } from './core.js'
 import { createApp } from './app.js'
@@ -53,6 +54,8 @@ export async function start(demo = false) {
   const zabbix = routerCache(demo, demo ? null : parseConfig(process.env))
   const app = createApp(db, {
     routers: zabbix.rows,
+    requireCustomerOtp: true,
+    sendOtp: demo ? null : delivery(process.env),
     readOnly,
     demo,
     key,
