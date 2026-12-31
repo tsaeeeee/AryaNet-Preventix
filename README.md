@@ -47,7 +47,7 @@ Deploy berikutnya mempertahankan pengaturan akses. Jalankan kembali `direct` jik
 
 ### Akun dan pembaruan demo
 
-Login acak untuk tujuh akun disimpan di `~/.local/share/aryanet-preventix-2117/accounts.txt` dengan akses khusus pemilik. Baca hanya di terminal privat. Pilih `finance@demo.test` untuk dashboard keuangan dan `checker@demo.test` untuk pemeriksaan kedua. Jangan kirim file itu bersama log. Data dibuat satu kali dari 96 pelanggan sintetis. Tagihan contoh mengikuti tanggal inisialisasi tanpa siklus otomatis berikutnya.
+Login acak untuk enam akun disimpan di `~/.local/share/aryanet-preventix-2117/accounts.txt` dengan akses khusus pemilik. Baca hanya di terminal privat. Owner memakai `owner.txt` terpisah dan akses baca saja. Akun lama `checker@demo.test` dinonaktifkan pada pembaruan. Pemeriksaan kedua dilakukan petugas Finance lain dengan akun pribadi. Di demo, Admin dapat membuat akun Finance lewat User accounts dan memberi izin payroll jika petugas juga harus memeriksa slip atau mengimpor absensi. Jangan kirim file itu bersama log. Data dibuat satu kali dari 96 pelanggan sintetis. Tagihan contoh mengikuti tanggal inisialisasi tanpa siklus otomatis berikutnya.
 
 Saat upgrade, skrip menyiapkan paket lebih dulu, menghentikan hanya Preventix, dan menjalankan versi baru dengan salinan database. Jika pemeriksaan awal gagal, skrip mencoba menjalankan kembali versi lama beserta datanya. `active.env` menunjuk direktori aplikasi dan data aktif. Salinan lama tetap di VM untuk pemulihan. Pantau ruang disk secara berkala. Backup tersebut berada pada VM yang sama.
 
@@ -61,15 +61,17 @@ Server memilih data dan memeriksa setiap tindakan sesuai akun. Admin awal diguna
 
 | Peran | Akses uji |
 |---|---|
-| Admin | Buat akun, tautkan Customer, cabut sesi, nonaktifkan akun, kelola katalog paket dan baca riwayat aktivitas. Untuk penautan, Admin melihat ID, nama dan area pelanggan. |
-| Sales | Lihat pelanggan dan komisi sendiri. Registrasi selalu berstatus Pemasangan. Harga mengikuti katalog aktif di server dan komisi awal nol. |
-| Finance | Kelola pelanggan, tarif, tagihan, kas, tindak lanjut, komisi dan draf keuangan. Pemeriksa harus memakai ID berbeda dari pencatat. |
-| NOCC | Kelola tiket, sampel, laporan dan draf teknis di satu area. Router hanya tersedia jika site ditetapkan. Pilih teknisi aktif untuk penugasan. |
-| Teknisi | Buka tugas aktif yang ditugaskan kepadanya dan kirim laporan. Akses ke tiket berakhir saat ditutup atau dialihkan. |
-| Customer | Lihat layanan, tagihan dan status tiket dari satu ID pelanggan yang ditautkan. Buat laporan gangguan sendiri. Hanya untuk akun uji internal. |
+| Owner | Baca seluruh area termasuk Sales, Finance, payroll, absensi, NOCC, tiket, Chat dan monitoring. Hanya Owner dapat melihat KPI. Tidak dapat mengubah data operasional. |
+| Admin | Tinjau kelayakan pemasangan, buat tiket layanan, balas Chat, buat akun, tautkan Customer, cabut sesi, nonaktifkan akun, kelola katalog paket dan baca riwayat aktivitas. Untuk penautan, Admin melihat ID, nama dan area pelanggan. |
+| Sales | Lihat pelanggan dan komisi sendiri. Pengajuan memerlukan pemeriksaan cakupan oleh Admin. Pengajuan yang ditolak tetap dihitung. Pantau tagihan terlambat dari pelanggan sendiri. |
+| External sales | Ajukan pemasangan dan bagikan tautan referral. Akses dibatasi pada pengajuan dan fee sendiri. |
+| Finance | Kelola pelanggan, tarif, tagihan, kas, tindak lanjut, komisi dan draf keuangan. Pemeriksa harus memakai ID berbeda dari pencatat. Hak payroll diperlukan untuk mengelola slip gaji dan impor absensi. |
+| NOCC | Kelola tiket, Chat, sampel, laporan dan draf teknis di satu area. Router hanya tersedia jika site ditetapkan. Pilih teknisi aktif untuk penugasan. |
+| Teknisi | Buka tugas aktif yang ditugaskan kepadanya dan kirim laporan. Grafik pelanggan mengikuti tugas aktif. Grafik router mengikuti area tugas dengan satu site NOCC yang jelas. Akses ke tiket berakhir saat ditutup atau dialihkan. |
+| Customer | Lihat layanan, tagihan dan status tiket dari satu ID pelanggan yang ditautkan. Buat laporan gangguan dan gunakan Chat per tiket hingga 90 hari setelah penutupan. Tiket tertutup hanya dapat dibaca. Hanya untuk akun uji internal. |
 
 1. Masuk sebagai Admin. Di **User accounts**, buat Sales, dua Finance, Teknisi dan NOCC dengan area `Area Uji`. Di **Plan catalog**, tambahkan paket atau gunakan salah satu dari empat paket demo. Ganti akun dengan tombol **Sign out**.
-2. Sales mendaftarkan pemasangan di `Area Uji`. Finance memeriksa tarif dan menetapkan komisi sebelum pembayaran pertama. Pastikan teknisi tanpa tugas belum melihat pelanggan.
+2. Sales mendaftarkan pemasangan di `Area Uji`. Admin meninjau jangkauan dan menyetujui jadwal pemasangan melalui **Coverage review**. Pastikan teknisi tanpa tugas belum melihat pelanggan.
 3. NOCC membuka PSB di **Service tickets** dan memilih teknisi. Nama area dan site harus cocok persis. Teknisi melaporkan tindakan dengan status **Awaiting review**. NOCC meninjau laporan dan menyelesaikan tiket. Periksa satu aktivasi, satu tagihan awal dan satu laporan.
 4. Finance mencatat pembayaran penuh dengan bukti unik. Pastikan akun yang sama tidak bisa menandai transaksi cocok. Finance kedua membandingkan bukti di **Cash flow** dan memilih **Mark as reconciled**. Periksa bahwa pencairan komisi baru terbuka setelah itu. Cocokkan kas bersih dengan penerimaan dikurangi komisi.
 5. Admin memeriksa identitas dan ID layanan sebelum menautkan akun Customer uji. Masuk sebagai Customer, cek tagihan dan pilih **My tickets** untuk melaporkan gangguan. Pastikan tidak terlihat kontak pelanggan lain, catatan internal atau kendali kas.
@@ -84,7 +86,8 @@ Server memilih data dan memeriksa setiap tindakan sesuai akun. Admin awal diguna
 | Penagihan | Draf awal saat terbit, pengingat H−3, H, H+3 untuk tagihan terbuka pelanggan aktif. Janji bayar mengganti tanggal acuan pengingat. Carryover adalah label tindak lanjut pada tagihan asal. |
 | Keuangan | Pembayaran manual penuh dengan bukti yang diperiksa petugas. Belum ada cicilan, pembatalan, retur, pajak, atau prorata. Jangan masukkan pembayaran invoice lewat kas umum. Rekonsiliasi masih berupa pemeriksaan manual. |
 | Spreadsheet | Kolom awal CSV kas mengikuti NAME, VIA, ACCOUNT HOLDER OR CASHIER, DATE, AMOUNT, AREA. Sesuaikan pemetaan yang memakai header lama A/N. Urutan kolom tetap sama. Pengeluaran bernilai negatif. Penyesuaian historis dan rumus khusus belum dimigrasikan. Tidak ada sinkronisasi dua arah. |
-| Komisi | Nilai tetap, sekali per pelanggan, setelah pelunasan pertama. Default nol. Finance menetapkan nominal dan sales sebelum pelunasan pertama. Pencairan memerlukan rekonsiliasi penerimaan dengan ID pemeriksa. |
+| Fee bulanan | Rp25.000 untuk setiap bulan tagihan yang lunas dari bulan pertama setelah aktivasi sampai bulan ke-12. Lihat OPERATIONS.md untuk ketentuan akuisisi dan pembayaran terlambat. |
+| Komisi lama | Nilai tetap, sekali per pelanggan, setelah pelunasan pertama. Default nol. Finance menetapkan nominal dan sales sebelum pelunasan pertama. Pencairan memerlukan rekonsiliasi penerimaan dengan ID pemeriksa. |
 | Tiket | Satu tiket terbuka per jenis per pelanggan. PSB dari registrasi, GGN dari operator atau observasi, MTC untuk pemeliharaan. Status akhir perlu konfirmasi manusia. |
 | Notifikasi | Draf tersimpan di database dan bisa disalin. Draf teknis membatasi data pelanggan. Belum ada permintaan kirim ke BalesOtomatis atau WhatsApp. |
 

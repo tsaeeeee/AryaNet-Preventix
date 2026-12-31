@@ -180,6 +180,11 @@ test('Zabbix adapter limits requests to configured items, discards unsupported s
   const [r] = await readRouters(config, send)
   assert.equal(r.uptime, 1000)
   assert.equal(r.rx, 2000)
+  assert.deepEqual(r.clocks, {
+    uptime: 1700000001000,
+    rx: 1700000002000,
+    tx: 1700000003000,
+  })
   assert.equal(r.sampled, new Date(1700000001000).toISOString())
   result[2].state = '1'
   assert.equal((await readRouters(config, send))[0].sampled, null)
@@ -546,7 +551,10 @@ test('Referrals are revocable, reviewed once, rejected sales still count and own
     assert.equal((await call('attendance', {}, cookie)).status, 403)
   }
   const period = localDate().slice(0, 7)
-  await post(call, owner, 'attendance', { period, rows: [[2, 24, 22, 1, 1]] })
+  assert.equal((await call('attendance', {}, owner)).status, 403)
+  const payroll = await login('Finance')
+  db.run('INSERT INTO payroll_access VALUES(4)')
+  await post(call, payroll, 'attendance', { period, rows: [[2, 24, 22, 1, 1]] })
   assert.equal(
     (
       await call(
@@ -558,7 +566,7 @@ test('Referrals are revocable, reviewed once, rejected sales still count and own
             [100, 1, 1, 0, 0],
           ],
         },
-        owner,
+        payroll,
       )
     ).status,
     422,
@@ -713,6 +721,11 @@ test('Monthly obligations, internal transfers, payroll privileges, two-person ap
   assert.equal((await call(path + '/approve', {}, f)).status, 403)
   db.run('INSERT INTO payroll_access VALUES(?)', checker)
   await post(call, other, path + '/approve', {})
+  await create('Owner', 'director')
+  const owner = await login('director')
+  assert.equal((await call(path + '/pdf', null, owner)).status, 200)
+  assert.equal(db.one('SELECT pdf FROM payroll WHERE id=?', row.id).pdf, null)
+  assert.equal((await call(path + '/pay', pay, owner)).status, 403)
   assert.equal((await call(path + '/pdf', null, f)).status, 200)
   await post(call, f, path + '/pay', { ...pay, reference: 'Payroll-01' })
   assert.equal(
@@ -779,6 +792,11 @@ test('Network scope, photos, work timing and standalone jobs follow assignments 
         .data.toString('base64'),
   })
   assert.equal((await call('photos/' + photo, null, south)).status, 403)
+  await create('Owner', 'director')
+  const owner = await login('director')
+  assert.equal((await call('photos/' + photo, null, owner)).status, 200)
+  assert.equal((await call('photos/' + id, {}, owner)).status, 403)
+  assert.equal((await read(call, owner)).assets[0].available, 1)
   assert.equal(
     (await call('photos/' + photo, null, north)).headers.get('content-type'),
     'image/jpeg',
@@ -812,4 +830,325 @@ test('Network scope, photos, work timing and standalone jobs follow assignments 
     (await call('field/' + job.id + '/verify', {}, north)).status,
     409,
   )
+})
+
+test('Chat separates inboxes, retries and read positions and paginates private ticket history', async (t) => {
+  const { db, login, create, call } = await setup(t)
+  const f = await login('Finance'),
+    admin = await login('Admin')
+  const { id: customer } = await post(call, f, 'customers', client)
+  await create('Customer', 'cc', { customerRef: customer })
+  await create('NOCC', 'other', { area: 'South' })
+  await create('Owner', 'owner')
+  const cc = await login('cc'),
+    other = await login('other'),
+    owner = await login('owner')
+  const { id } = await post(call, admin, 'tickets', {
+    customer,
+    kind: 'GGN',
+    priority: 'Normal',
+    title: 'Private service detail',
+  })
+  const url = 'chats/' + id,
+    get = async (path, cookie) => {
+      const res = await call(path, null, cookie)
+      assert.equal(res.status, 200)
+      return res.json()
+    }
+  assert.equal((await get('chats', cc))[0].preview, null)
+  assert.deepEqual(await get('chats', other), [])
+  assert.equal((await call(url, null, other)).status, 403)
+  assert.equal((await call('chats', null, f)).status, 403)
+  const msg = { message: 'Loss of service', request: randomUUID() }
+  const saved = await post(call, cc, url, msg)
+  assert.deepEqual(await post(call, cc, url, msg), saved)
+  assert.equal(
+    (await call(url, { ...msg, message: 'New body' }, cc)).status,
+    409,
+  )
+  assert.equal((await get('chats', admin))[0].unread, 1)
+  assert.equal((await get('chats/unread', admin)).count, 1)
+  assert.equal((await get('chats/unread', other)).count, 0)
+  assert.equal((await get('chats', cc))[0].unread, 0)
+  assert.equal((await get('chats', owner))[0].unread, 0)
+  assert.equal((await get(url, owner)).messages[0].message, msg.message)
+  assert.equal((await call(url, { message: 'Forbidden' }, owner)).status, 403)
+  assert.equal(
+    (await call(url + '/read', { latest: saved.id }, owner)).status,
+    403,
+  )
+  await post(call, admin, url + '/read', { latest: saved.id })
+  assert.equal((await get('chats/unread', admin)).count, 0)
+  for (let i = 1; i <= 51; i++)
+    db.run(
+      'INSERT INTO messages(ticket,uid,message,created) VALUES(?,1,?,?)',
+      id,
+      'Update ' + i,
+      now(),
+    )
+  const page = await get(url, cc)
+  assert.equal(page.messages.length, 50)
+  assert.equal(page.more, true)
+  assert.equal(page.messages.at(-1).message, 'Update 51')
+  const history = await get(url + '?before=' + page.messages[0].id, cc)
+  assert.deepEqual(
+    history.messages.map((m) => m.message),
+    [msg.message, 'Update 1'],
+  )
+  const live = await get(url + '?after=' + page.messages.at(-2).id, cc)
+  assert.deepEqual(live.messages, [page.messages.at(-1)])
+  assert.equal((await get('chats', cc))[0].unread, 51)
+  await post(call, cc, url + '/read', { latest: live.messages[0].id })
+  await post(call, cc, url + '/read', { latest: saved.id })
+  assert.equal((await get('chats', cc))[0].unread, 0)
+  db.run('UPDATE tickets SET closed=? WHERE id=?', now(), id)
+  const ticket = await post(call, cc, 'complaints', {
+    title: 'New customer issue',
+  })
+  assert.equal(
+    (await get('chats', admin)).find((t) => t.id === ticket.id).unread,
+    1,
+  )
+  assert.equal((await get('chats/unread', admin)).count, 1)
+  await post(call, admin, 'chats/' + ticket.id + '/read', { latest: 0 })
+  assert.equal((await get('chats/unread', admin)).count, 0)
+})
+
+test('Owner receives cross-area operational records and documents, never mutation rights or checkout links', async (t) => {
+  const { call, login, create, db } = await setup(t)
+  await create('Owner', 'owner')
+  const owner = await login('owner'),
+    f = await login('Finance'),
+    admin = await login('Admin')
+  db.run('INSERT INTO payroll_access VALUES(4)')
+  const north = await post(call, f, 'customers', client)
+  const south = await post(call, f, 'customers', { ...client, area: 'South' })
+  for (const c of [north, south])
+    await post(call, admin, 'tickets', {
+      kind: 'GGN',
+      title: 'Signal',
+      customer: c.id,
+      priority: 'Normal',
+    })
+  const additional = await post(call, admin, 'users', {
+    name: 'Named officer',
+    role: 'Finance',
+    email: 'named@demo.test',
+    password: randomUUID(),
+    demoPayroll: true,
+  })
+  assert.ok(!db.one('SELECT 1 FROM payroll_access WHERE uid=?', additional.id))
+  const d = await read(call, owner)
+  assert.equal(d.readOnly, true)
+  assert.equal(d.tickets.length, 2)
+  assert.equal(d.customers.length, 2)
+  assert.equal(d.invoices.length, 2)
+  assert.ok(d.invoices.every((i) => !('url' in i)))
+  for (const key of [
+    'attendance',
+    'payroll',
+    'performance',
+    'applications',
+    'earnings',
+    'overdue',
+    'ledger',
+    'bills',
+    'jobs',
+    'reports',
+    'assets',
+    'metrics',
+    'notices',
+    'routers',
+  ])
+    assert.ok(Array.isArray(d[key]), key)
+  assert.equal(d.referral, undefined)
+  assert.equal((await read(call, f)).performance, undefined)
+  assert.equal(
+    (await call('documents/' + north.invoice + '/invoice', null, owner)).status,
+    200,
+  )
+  assert.equal(db.one('SELECT count(*) n FROM documents').n, 0)
+  for (const route of [
+    'attendance',
+    'observations',
+    'referral',
+    'users',
+    'cash',
+    'payroll',
+    'payments',
+    'customers',
+    'tickets',
+    'reports',
+    'cycle',
+    'review/1',
+    'map',
+    'reconcile/1',
+  ]) {
+    const response = await call(route, {}, owner)
+    assert.equal(response.status, 403, route)
+    assert.match((await response.json()).error, /read-only/)
+  }
+  assert.equal((await call('logout', {}, owner)).status, 200)
+})
+
+test('Device and manual observations stay separate and technician charts are revoked on reassignment', async (t) => {
+  const { recordRouters, prune } = await import('../server/telemetry.js')
+  const monitorToken = randomUUID()
+  const at = Date.now() - 120000
+  const router = {
+    name: 'Hub',
+    site: 'POP1',
+    clocks: { rx: at, tx: at + 2000, uptime: at + 3000 },
+    rx: 0,
+    tx: 53000,
+    uptime: 4200,
+  }
+  const { call, login, create, db } = await setup(t, {
+    monitorToken,
+    routers: () => [router],
+  })
+  const f = await login('Finance'),
+    tech = await login('Teknisi')
+  await create('NOCC', 'north', { area: client.area, site: router.site })
+  await create('NOCC', 'south', { area: 'South', site: 'POP2' })
+  await create('Owner', 'owner')
+  const noc = await login('north'),
+    other = await login('south'),
+    owner = await login('owner')
+  const { id: customer } = await post(call, f, 'customers', client)
+  const { id } = await post(call, noc, 'tickets', {
+    customer,
+    kind: 'GGN',
+    priority: 'Normal',
+    title: 'Field check',
+  })
+  const api = 'telemetry?minutes=15&target=' + customer + '&source=',
+    path = api + 'collector',
+    zabbix = 'telemetry?minutes=60&target=Hub&source=zabbix'
+  const rows = async (url, cookie) => {
+    const resp = await call(url, null, cookie)
+    assert.equal(resp.status, 200, url)
+    return (await resp.json()).rows
+  }
+  const input = {
+    customer,
+    ppp: 'Online',
+    optic: 'Normal',
+    rx: -17.2,
+    temp: 40,
+  }
+  const headers = { authorization: 'Bearer ' + monitorToken }
+  const base = Math.floor(at / 60000) * 60000
+  for (const [offset, rx] of [
+    [0, -19],
+    [10, -18],
+    [60000, null],
+  ])
+    assert.equal(
+      (
+        await call(
+          'monitor',
+          { ...input, rx, sampled: new Date(base + offset).toISOString() },
+          '',
+          headers,
+        )
+      ).status,
+      200,
+    )
+  await post(call, noc, 'observations', input)
+  assert.deepEqual(
+    (await rows(path, owner)).map((m) => [m.at, m.rx]),
+    [
+      [base + 10, -18],
+      [base + 60000, null],
+    ],
+  )
+  assert.deepEqual(
+    (await rows(api + 'field', noc)).map((m) => m.rx),
+    [-17.2],
+  )
+  recordRouters(db, [router])
+  recordRouters(db, [router])
+  assert.deepEqual(
+    (await rows(zabbix, noc)).map((m) => [m.at, m.value]),
+    [
+      [at, 0],
+      [at + 2000, 53000],
+      [at + 3000, 4200],
+    ],
+  )
+  for (const cookie of [f, tech, other])
+    for (const route of [path, zabbix])
+      assert.equal((await call(route, null, cookie)).status, 403)
+  const assign = { status: 'Diproses', revision: 1, technician: 2 }
+  await post(call, noc, 'tickets/' + id, assign)
+  assert.equal((await rows(path, tech)).length, 2)
+  assert.equal((await rows(zabbix, tech)).length, 3)
+  const next = await create('Teknisi', 'next')
+  await post(call, noc, 'tickets/' + id, {
+    ...assign,
+    revision: 2,
+    technician: next,
+  })
+  for (const route of [path, zabbix])
+    assert.equal((await call(route, null, tech)).status, 403)
+  assert.equal((await read(call, tech)).metrics.length, 0)
+  db.run("UPDATE customers SET area='South' WHERE id=?", customer)
+  assert.deepEqual(await rows(path, owner), [])
+  prune(db, Date.now() + 86500000)
+  assert.deepEqual(await rows(zabbix, owner), [])
+})
+
+test('Demo can delegate payroll to a named Finance user and never turns demo readings into hardware samples', async (t) => {
+  const { login, call, create, db } = await setup(t, {
+    demo: true,
+    routers: () => [{ name: 'Demo', site: 'Test' }],
+  })
+  const admin = await login('Admin')
+  const account = {
+    name: 'Officer',
+    email: 'named@demo.test',
+    password: randomUUID(),
+    role: 'Finance',
+    demoPayroll: true,
+  }
+  const r = await post(call, admin, 'users', account)
+  assert.ok(db.one('SELECT 1 FROM payroll_access WHERE uid=?', r.id))
+  assert.equal(
+    (await call('users', { ...account, email: 'Checker@demo.test' }, admin))
+      .status,
+    403,
+  )
+  await create('Owner', 'boss')
+  const owner = await login('boss')
+  const { id } = await post(call, await login('Finance'), 'customers', client)
+  const t0 = Date.now() - 3000
+  db.run(
+    'INSERT INTO router_samples VALUES(?,?,?,?,?,?)',
+    'Test',
+    'Demo',
+    'rx',
+    1,
+    t0,
+    1000,
+  )
+  db.run(
+    'INSERT INTO service_samples VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+    id,
+    'collector',
+    Math.floor(t0 / 60000),
+    t0,
+    -19,
+    39,
+    'Online',
+    'Normal',
+    null,
+    null,
+    0,
+  )
+  for (const q of ['collector&target=' + id, 'zabbix&target=Demo']) {
+    const result = await call('telemetry?minutes=60&source=' + q, null, owner)
+    assert.equal(result.status, 200)
+    assert.deepEqual((await result.json()).rows, [])
+  }
 })

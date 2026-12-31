@@ -23,7 +23,7 @@ const data = computed(() => {
         row.action = null
       } else if (row.form) {
         if (row.form === 'payout') row.form = 'commission'
-        row.action = 'Details'
+        row.action = row.form === 'trend' ? 'Chart' : 'Details'
       }
     }
   return table

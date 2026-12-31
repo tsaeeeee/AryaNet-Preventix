@@ -177,3 +177,38 @@ CREATE TABLE IF NOT EXISTS attendance(
  technician INTEGER NOT NULL REFERENCES users, period TEXT NOT NULL, scheduled INTEGER NOT NULL,
  attended INTEGER NOT NULL, leave INTEGER NOT NULL, sick INTEGER NOT NULL, PRIMARY KEY(technician,period)
 ) STRICT;
+
+CREATE TABLE IF NOT EXISTS chat_reads(
+ uid INTEGER NOT NULL REFERENCES users, ticket TEXT NOT NULL REFERENCES tickets,
+ lastMessage INTEGER NOT NULL, PRIMARY KEY(uid,ticket)
+) STRICT;
+CREATE TABLE IF NOT EXISTS chat_sends(
+ uid INTEGER NOT NULL REFERENCES users, request TEXT NOT NULL,
+ ticket TEXT NOT NULL REFERENCES tickets, message INTEGER NOT NULL, PRIMARY KEY(uid,request)
+) STRICT;
+CREATE INDEX IF NOT EXISTS tickets_service ON tickets(customer,created);
+CREATE TABLE IF NOT EXISTS retired_demo_accounts(
+ uid INTEGER PRIMARY KEY REFERENCES users
+) STRICT;
+
+-- Retain only actual readings. A new value in the same minute replaces the
+-- previous reading in that slot, retaining the original measurement time.
+CREATE TABLE IF NOT EXISTS service_samples(
+ customer TEXT NOT NULL REFERENCES customers, source TEXT NOT NULL CHECK(source IN ('collector','field')),
+ slot INTEGER NOT NULL, at INTEGER NOT NULL, rx REAL, temp REAL, ppp TEXT NOT NULL, optic TEXT NOT NULL,
+ deviceUptime INTEGER,sessionUptime INTEGER,maintenance INTEGER NOT NULL,
+ PRIMARY KEY(customer,source,slot)
+) STRICT;
+CREATE INDEX IF NOT EXISTS service_age ON service_samples(at);
+CREATE TABLE IF NOT EXISTS router_samples(
+ site TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('rx','tx','uptime')),
+ slot INTEGER NOT NULL, at INTEGER NOT NULL, value REAL NOT NULL,
+ PRIMARY KEY(site,name,kind,slot)
+) STRICT;
+CREATE INDEX IF NOT EXISTS router_age ON router_samples(at);
+CREATE TRIGGER IF NOT EXISTS clear_binding_samples AFTER UPDATE OF pppoe,area ON customers
+WHEN OLD.pppoe IS NOT NEW.pppoe OR OLD.area IS NOT NEW.area
+BEGIN
+ DELETE FROM service_samples WHERE customer=NEW.id;
+ DELETE FROM metrics WHERE customer=NEW.id;
+END;

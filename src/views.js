@@ -16,7 +16,7 @@ import {
 const fin = ['Finance'],
   ops = ['NOCC'],
   all = [...fin, 'Sales']
-export const pages = [
+const navigation = [
   ['Service', 'My service', RadioTower, ['Customer'], 'Account'],
   ['Invoice', 'My invoices', ReceiptText, ['Customer'], 'Account'],
   [
@@ -48,15 +48,7 @@ export const pages = [
     'New ticket',
     'newTicket',
   ],
-  [
-    'Performance',
-    'Performance',
-    LayoutDashboard,
-    ['Owner'],
-    'Owner',
-    'Import attendance',
-    'attendance',
-  ],
+  ['Performance', 'Performance', LayoutDashboard, ['Owner'], 'Owner'],
   ['Assignments', 'My assignments', ClipboardList, ['Teknisi'], 'Field work'],
 
   [
@@ -90,6 +82,15 @@ export const pages = [
     'transfer',
   ],
   ['Payroll', 'Payroll', Users, fin, 'Finance', 'Prepare payslip', 'payroll'],
+  [
+    'Attendance',
+    'Attendance',
+    ClipboardList,
+    fin,
+    'Finance',
+    'Import attendance',
+    'attendance',
+  ],
   ['Cash', 'Cash flow', Wallet, fin, 'Finance', 'Record transaction', 'cash'],
   [
     'Tickets',
@@ -104,12 +105,12 @@ export const pages = [
     'Monitor',
     'Monitoring',
     RadioTower,
-    ops,
+    [...ops, 'Teknisi'],
     'Operations',
     'Record sample',
     'observation',
   ],
-  ['Router', 'Network devices', Router, ops, 'Operations'],
+  ['Router', 'Network devices', Router, [...ops, 'Teknisi'], 'Operations'],
   [
     'Reports',
     'Technical reports',
@@ -162,8 +163,45 @@ export const pages = [
     'Add plan',
     'plan',
   ],
+  [
+    'Chat',
+    'Chat',
+    MessagesSquare,
+    ['Admin', 'Customer', 'NOCC', 'Owner'],
+    'Support',
+  ],
   ['Log', 'Activity log', History, ['Admin'], 'System'],
 ]
+const ownerPages = new Set([
+  'Dashboard',
+  'Applications',
+  'Collections',
+  'Customers',
+  'Invoices',
+  'Statements',
+  'Bills',
+  'Petty',
+  'Payroll',
+  'Attendance',
+  'Cash',
+  'Tickets',
+  'Monitor',
+  'Router',
+  'Reports',
+  'Field',
+  'Map',
+  'Earnings',
+  'Sales',
+  'Notifications',
+  'Plans',
+])
+export const pages = navigation.map(([id, title, icon, roles, ...rest]) => [
+  id,
+  title,
+  icon,
+  ownerPages.has(id) ? [...roles, 'Owner'] : roles,
+  ...rest,
+])
 export function view(db, page) {
   const {
     customers,
@@ -196,6 +234,25 @@ export function view(db, page) {
   })
   const active = customers.filter((c) => c.state === 'Aktif')
   switch (page) {
+    case 'Chat':
+      return table(['Chat'], [])
+    case 'Attendance':
+      return table(
+        ['Technician', 'Scheduled', 'Present', 'Leave', 'Certified sick'],
+        (db.attendance || []).map((a) =>
+          row(a, [
+            [a.name, 'ID ' + a.id],
+            a.scheduled,
+            a.attended,
+            a.leave,
+            a.sick,
+          ]),
+        ),
+        [],
+        db.readOnly
+          ? 'Monthly attendance by technician.'
+          : 'Import attendance by technician ID. Each import updates the selected month only.',
+      )
     case 'Performance': {
       const list = db.performance || []
       return table(
@@ -292,8 +349,8 @@ export function view(db, page) {
             b,
             [b.name, fmt(b.due), rp(b.amount), b.entry, status],
             status,
-            !b.entry ? 'billPay' : null,
-            !b.entry ? 'Record payment' : '',
+            !b.entry && !db.readOnly ? 'billPay' : null,
+            !b.entry && !db.readOnly ? 'Record payment' : '',
           )
         }),
         [
@@ -415,7 +472,14 @@ export function view(db, page) {
           row(
             a,
             [
-              [a.name, a.id + ' · ' + (admin ? a.rep : a.source)],
+              [
+                a.name,
+                a.id +
+                  ' · ' +
+                  (admin || db.me.role === 'Owner'
+                    ? a.rep + ' · ' + a.source
+                    : a.source),
+              ],
               a.area,
               [a.plan, rp(a.price)],
               fmt(a.submitted, true),
@@ -448,12 +512,23 @@ export function view(db, page) {
     case 'Collections': {
       const list = db.overdue || []
       return table(
-        ['Customer', 'WhatsApp', 'Invoice', 'Due date', 'Balance', 'Follow-up'],
+        [
+          'Customer',
+          ...(db.me.role === 'Owner' ? ['Sales rep'] : []),
+          'WhatsApp',
+          'Invoice',
+          'Due date',
+          'Balance',
+          'Follow-up',
+        ],
         list.map((i) =>
           row(
             i,
             [
               [i.name, i.customer],
+              ...(db.me.role === 'Owner'
+                ? [people[clients[i.customer]?.sales]]
+                : []),
               i.phone,
               [i.id, i.period],
               [fmt(i.due), i.days + ' days overdue'],
@@ -467,7 +542,7 @@ export function view(db, page) {
           ['Overdue invoices', list.length],
           ['Amount overdue', rp(sum(list, 'price'))],
         ],
-        'All outstanding periods for your accounts. Finance records payments.',
+        'Outstanding invoices across billing periods. Finance records payments.',
       )
     }
     case 'Earnings': {
@@ -553,7 +628,7 @@ export function view(db, page) {
             ],
             labelFor(t.status),
             'chat',
-            'Conversation',
+            'Chat',
           ),
         ),
       )
@@ -724,7 +799,7 @@ export function view(db, page) {
             ],
             labelFor(t.status),
             page === 'ServiceDesk' ? 'chat' : 'ticket',
-            'Open',
+            page === 'ServiceDesk' ? 'Chat' : 'Open',
             t.customer,
           ),
         ),
@@ -751,11 +826,13 @@ export function view(db, page) {
           'Data status',
         ],
         db.routers.map((r) => {
-          const state = !r.sampled
-            ? 'No data'
-            : Date.now() - Date.parse(r.sampled) > 300000
-              ? 'Stale'
-              : 'Current'
+          const state = db.demo
+            ? 'Simulation'
+            : !r.sampled
+              ? 'No data'
+              : Date.now() - Date.parse(r.sampled) > 300000
+                ? 'Stale'
+                : 'Current'
           return row(
             { ...r, id: r.name },
             [
@@ -768,11 +845,13 @@ export function view(db, page) {
               state,
             ],
             state,
+            'trend',
+            'Chart',
           )
         }),
         [],
         db.demo
-          ? 'Simulated router data. Uptime starts when the router powers on.'
+          ? 'Demo inventory and example values. Hardware charts require a connected Zabbix source.'
           : 'Data comes from the configured Zabbix items. Samples older than five minutes are marked as stale.',
       )
     }
@@ -800,7 +879,7 @@ export function view(db, page) {
           return row(
             { customer: c.id, ...m },
             [
-              [c.name, c.pppoe],
+              [c.name, c.pppoe || c.id],
               state,
               m.optic,
               m.rx,
@@ -818,8 +897,8 @@ export function view(db, page) {
               fmt(m.sampled, true),
             ],
             state,
-            'observation',
-            'Details',
+            'trend',
+            'Chart',
             c.id,
           )
         }),
@@ -831,7 +910,9 @@ export function view(db, page) {
             metrics.filter((m) => m.optic === 'LOS').length,
           ],
         ],
-        'Check the time of the latest sample before assessing an outage. An outdated ACS reading alone does not trigger a ticket.',
+        db.demo
+          ? 'Demo table · Synthetic readings are excluded from hardware charts.'
+          : 'Latest device and field readings. Select a service to inspect its history.',
       )
     }
     case 'Reports':

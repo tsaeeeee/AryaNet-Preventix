@@ -51,7 +51,31 @@ export function dashboard(db, me, period, routers) {
   salesState(db, data)
   switch (me.role) {
     case 'Owner':
+      financeOverview(db, data)
       data.performance = performance(db, me, period)
+      data.users.push(
+        ...db.all(
+          "SELECT id,name,role,enabled FROM users WHERE role='Teknisi' ORDER BY name",
+        ),
+      )
+      data.plans = db.all('SELECT * FROM plans ORDER BY enabled DESC,name')
+      data.tickets = db.all(
+        'SELECT * FROM tickets ORDER BY closed IS NULL DESC,created DESC',
+      )
+      data.metrics = db.all('SELECT * FROM metrics')
+      data.reports = db.all(
+        "SELECT * FROM reports WHERE strftime('%Y-%m',date,'+7 hours')=? ORDER BY date DESC",
+        period,
+      )
+      data.notices.push(
+        ...db.all(
+          "SELECT * FROM notices WHERE target='Teknis' ORDER BY id DESC LIMIT 500",
+        ),
+      )
+      data.notices.sort((a, b) => b.id - a.id)
+      data.routers = routers()
+      // Provider checkout actions are not part of a read-only invoice.
+      for (const i of data.invoices) delete i.url
       break
     case 'Customer': {
       data.customers = db.all(
@@ -75,7 +99,9 @@ export function dashboard(db, me, period, routers) {
     }
     case 'Admin':
       data.users = db.all(
-        'SELECT ' + publicFields + ' FROM users ORDER BY name',
+        'SELECT ' +
+          publicFields +
+          ' FROM users WHERE id NOT IN (SELECT uid FROM retired_demo_accounts) ORDER BY name',
       )
       data.customers = db.all(
         'SELECT id,name,area FROM customers ORDER BY name',
@@ -108,7 +134,7 @@ export function dashboard(db, me, period, routers) {
     case 'Teknisi':
       data.users = [{ id: me.id, name: me.name, role: me.role, enabled: 1 }]
       data.customers = db.all(
-        `SELECT id,name,phone,address,area,plan FROM customers WHERE id IN
+        `SELECT id,name,phone,address,area,plan,state FROM customers WHERE id IN
  (SELECT customer FROM tickets WHERE technician=? AND closed IS NULL) ORDER BY id DESC`,
         me.id,
       )
@@ -116,6 +142,11 @@ export function dashboard(db, me, period, routers) {
         'SELECT * FROM tickets WHERE technician=? AND closed IS NULL ORDER BY created DESC',
         me.id,
       )
+      data.metrics = db.all(
+        'SELECT * FROM metrics WHERE customer IN (SELECT customer FROM tickets WHERE technician=? AND closed IS NULL)',
+        me.id,
+      )
+      data.routers = visibleRouters(db, me, routers())
       break
     case 'NOCC':
       data.users = db.all(
@@ -142,33 +173,10 @@ export function dashboard(db, me, period, routers) {
         `SELECT n.* FROM notices n JOIN tickets t ON t.id=n.entity JOIN customers c ON c.id=t.customer WHERE n.target='Teknis' AND c.area=? ORDER BY n.id DESC LIMIT 500`,
         me.area,
       )
-      if (me.site) data.routers = routers().filter((r) => r.site === me.site)
+      data.routers = visibleRouters(db, me, routers())
       break
     case 'Finance':
-      data.users = db.all(
-        "SELECT id,name,role,enabled FROM users WHERE role IN ('Sales','Partner') ORDER BY name",
-      )
-      data.customers = db.all('SELECT * FROM customers ORDER BY id DESC')
-      data.invoices = db.all(
-        `SELECT i.*, l.id AS payment,l.date AS paidOn,l.via,co.url,co.status AS checkout,
- CASE WHEN l.id IS NOT NULL THEN 'Lunas' WHEN i.followup!='Outstanding' THEN i.followup WHEN i.due<? THEN 'Terlambat' ELSE 'Outstanding' END AS status
- FROM invoices i LEFT JOIN ledger l ON l.invoice=i.id LEFT JOIN checkout co ON co.invoice=i.id WHERE i.period=? ORDER BY i.id DESC`,
-        data.day,
-        period,
-      )
-      data.ledger = db.all(
-        `SELECT l.*,i.customer,c.pppoe,c.area,c.name,r.maker,r.checker,u.name AS checkedBy
- FROM ledger l LEFT JOIN invoices i ON i.id=l.invoice LEFT JOIN receipt_customers c ON c.receipt=l.id
- LEFT JOIN ledger_review r ON r.entry=l.id LEFT JOIN users u ON u.id=r.checker
- WHERE substr(l.date,1,7)=? ORDER BY l.date DESC,l.rowid DESC`,
-        period,
-      )
-      data.sales = db.all(
-        `SELECT c.*,CASE WHEN r.checker IS NOT NULL THEN l.reconciled END AS reconciled FROM commissions c JOIN ledger l ON l.id=c.receipt LEFT JOIN ledger_review r ON r.entry=l.id ORDER BY c.receipt DESC`,
-      )
-      data.notices = db.all(
-        "SELECT * FROM notices WHERE target IN ('Pelanggan','Keuangan') ORDER BY id DESC LIMIT 500",
-      )
+      financeOverview(db, data)
       break
     default:
       throw new Problem('Role not allowed', 403)
@@ -219,4 +227,48 @@ export function requireCheckedReceipt(db, customer) {
     'Reconcile the payment first',
     409,
   )
+}
+
+function financeOverview(db, data) {
+  const { period } = data
+  data.users = db.all(
+    "SELECT id,name,role,enabled FROM users WHERE role IN ('Sales','Partner') ORDER BY name",
+  )
+  data.customers = db.all('SELECT * FROM customers ORDER BY id DESC')
+  data.invoices = db.all(
+    `SELECT i.*, l.id AS payment,l.date AS paidOn,l.via,co.url,co.status AS checkout,
+ CASE WHEN l.id IS NOT NULL THEN 'Lunas' WHEN i.followup!='Outstanding' THEN i.followup WHEN i.due<? THEN 'Terlambat' ELSE 'Outstanding' END AS status
+ FROM invoices i LEFT JOIN ledger l ON l.invoice=i.id LEFT JOIN checkout co ON co.invoice=i.id WHERE i.period=? ORDER BY i.id DESC`,
+    data.day,
+    period,
+  )
+  data.ledger = db.all(
+    `SELECT l.*,i.customer,c.pppoe,c.area,c.name,r.maker,r.checker,u.name AS checkedBy
+ FROM ledger l LEFT JOIN invoices i ON i.id=l.invoice LEFT JOIN receipt_customers c ON c.receipt=l.id
+ LEFT JOIN ledger_review r ON r.entry=l.id LEFT JOIN users u ON u.id=r.checker
+ WHERE substr(l.date,1,7)=? ORDER BY l.date DESC,l.rowid DESC`,
+    period,
+  )
+  data.sales = db.all(
+    `SELECT c.*,CASE WHEN r.checker IS NOT NULL THEN l.reconciled END AS reconciled FROM commissions c JOIN ledger l ON l.id=c.receipt LEFT JOIN ledger_review r ON r.entry=l.id ORDER BY c.receipt DESC`,
+  )
+  data.notices = db.all(
+    "SELECT * FROM notices WHERE target IN ('Pelanggan','Keuangan') ORDER BY id DESC LIMIT 500",
+  )
+}
+
+// Only infer a technician's router site when an assigned service area has one
+// unambiguous NOCC site. A second site or no mapping closes access.
+export function visibleRouters(db, u, rows) {
+  if (u.role === 'Owner') return rows
+  if (u.role === 'NOCC')
+    return u.site ? rows.filter((r) => r.site === u.site) : []
+  if (u.role !== 'Teknisi') return []
+  const sites = db.all(
+    `SELECT min(n.site) AS site FROM users n JOIN customers c ON c.area=n.area
+  JOIN tickets t ON t.customer=c.id WHERE n.enabled=1 AND n.role='NOCC' AND n.site IS NOT NULL
+  AND t.technician=? AND t.closed IS NULL GROUP BY c.area HAVING count(DISTINCT n.site)=1`,
+    u.id,
+  )
+  return rows.filter((row) => sites.some((s) => s.site === row.site))
 }

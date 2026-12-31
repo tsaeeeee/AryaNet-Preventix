@@ -21,15 +21,7 @@ function folder(t) {
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   return dir
 }
-const names = [
-  'admin',
-  'sales',
-  'teknisi',
-  'finance',
-  'nocc',
-  'customer',
-  'checker',
-]
+const names = ['admin', 'sales', 'teknisi', 'finance', 'nocc', 'customer']
 const credentials = names.map((name) => [
   name + '@demo.test',
   randomBytes(16).toString('hex'),
@@ -62,7 +54,7 @@ test('2117 refuses real integrations, unknown databases and duplicate demo passw
   await assert.rejects(initializeDemo(dir, input), /empty demo directory/)
 })
 
-test('2117 seeds once, scopes all seven logins, preserves edits and revokes sessions on restart', async (t) => {
+test('2117 seeds once, scopes all six staff and customer logins, preserves edits and revokes sessions on restart', async (t) => {
   const dir = folder(t)
   await initializeDemo(dir, input)
   await assert.rejects(initializeDemo(dir, input), /empty demo directory/)
@@ -111,7 +103,7 @@ test('2117 seeds once, scopes all seven logins, preserves edits and revokes sess
         assert.ok(state.customers.every((c) => c.area === 'Sawojajar'))
       }
     }
-    assert.equal(db.one('SELECT count(*) n FROM sessions').n, 7)
+    assert.equal(db.one('SELECT count(*) n FROM sessions').n, 6)
     db.run("UPDATE customers SET name='Demo edit' WHERE id='ARY-000001'")
   } finally {
     await new Promise((done) => server.close(done))
@@ -283,5 +275,34 @@ test('direct demo only permits its client over HTTPS and keeps a secure session'
       server.close()
       mapped.db.close()
     }
+  }
+})
+
+test('Retiring the old demo reviewer preserves references and removes login and payroll privileges', async (t) => {
+  const { addUser } = await import('../server/core.js')
+  const dir = folder(t)
+  await initializeDemo(dir, input)
+  const legacy = database(join(dir, 'synthetic.sqlite'))
+  const id = await addUser(legacy, {
+    name: 'Old reviewer',
+    email: 'checker@demo.test',
+    role: 'Finance',
+    password: randomBytes(16).toString('hex'),
+  })
+  legacy.run('INSERT INTO payroll_access VALUES(?)', id)
+  legacy.run(
+    'UPDATE ledger_review SET maker=4,checker=? WHERE entry=(SELECT entry FROM ledger_review LIMIT 1)',
+    id,
+  )
+  legacy.close()
+  const { db } = openDemo(dir)
+  try {
+    assert.equal(db.one('SELECT enabled FROM users WHERE id=?', id).enabled, 0)
+    assert.ok(db.one('SELECT 1 FROM retired_demo_accounts WHERE uid=?', id))
+    assert.ok(!db.one('SELECT 1 FROM payroll_access WHERE uid=?', id))
+    assert.ok(db.one('SELECT 1 FROM ledger_review WHERE checker=?', id))
+    assert.deepEqual(db.all('PRAGMA foreign_key_check'), [])
+  } finally {
+    db.close()
   }
 })

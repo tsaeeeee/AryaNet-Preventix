@@ -1218,26 +1218,6 @@ dd {
   display: grid;
   gap: 18px;
 }
-.thread {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-}
-.thread article {
-  max-width: 87%;
-  border-radius: 14px 14px 14px 0;
-  padding: 10px 15px;
-  background: var(--soft);
-  align-self: flex-start;
-}
-.thread .mine {
-  background: var(--focus);
-  align-self: flex-end;
-  border-radius: 14px 14px 0 14px;
-}
-.thread p {
-  white-space: pre-wrap;
-}
 .map {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(210px, 30%);
