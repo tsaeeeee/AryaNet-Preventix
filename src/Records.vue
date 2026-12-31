@@ -101,6 +101,30 @@ function exportCsv() {
       <small>{{ s[0] }}</small><b>{{ s[1] }}</b>
     </div>
   </div>
+  <section v-if="page === 'Petty' && db.balances.length" class="panel listing">
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Custodian</th>
+            <th>Opening</th>
+            <th>Cash in</th>
+            <th>Cash out</th>
+            <th>Closing</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="b of db.balances" :key="b.name" class="inert">
+            <td>{{ b.name }}</td>
+            <td>{{ rp(b.opening) }}</td>
+            <td>{{ rp(b.incoming) }}</td>
+            <td>{{ rp(b.outgoing) }}</td>
+            <td>{{ rp(b.balance) }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
   <section class="panel listing">
     <div class="bar row wrap">
       <label class="search row"
@@ -122,7 +146,7 @@ function exportCsv() {
         v-if="
           !db.readOnly &&
           db.me.role === 'Finance' &&
-          ['Cash', 'Invoices'].includes(page)
+          ['Cash', 'Invoices', 'Statements', 'Bills', 'Petty'].includes(page)
         "
         @click="exportCsv"
         :disabled="!filtered.length"

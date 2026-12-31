@@ -3,7 +3,7 @@ PRAGMA journal_mode = WAL;
 PRAGMA busy_timeout = 5000;
 CREATE TABLE IF NOT EXISTS users(
  id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT UNIQUE COLLATE NOCASE NOT NULL,
- role TEXT NOT NULL CHECK(role IN ('Admin','Finance','Teknisi','Sales','NOCC','Customer')),
+ role TEXT NOT NULL CHECK(role IN ('Admin','Finance','Teknisi','Sales','NOCC','Customer','Partner','Owner')),
  hash TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
  customerRef TEXT REFERENCES customers(id), area TEXT, site TEXT,
  CHECK((role='Customer')=(customerRef IS NOT NULL)),
@@ -92,4 +92,88 @@ CREATE TABLE IF NOT EXISTS mfa_steps(
 
 CREATE TABLE IF NOT EXISTS checkout_makers(
  orderId TEXT PRIMARY KEY, maker INTEGER NOT NULL REFERENCES users(id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS applications(
+ id TEXT PRIMARY KEY, sales INTEGER NOT NULL REFERENCES users, source TEXT NOT NULL,
+ name TEXT NOT NULL, phone TEXT NOT NULL, area TEXT NOT NULL, address TEXT NOT NULL,
+ planId INTEGER NOT NULL REFERENCES plans, plan TEXT NOT NULL, price INTEGER NOT NULL,
+ dueDay INTEGER NOT NULL, submitted TEXT NOT NULL,
+ decision TEXT NOT NULL DEFAULT 'Pending' CHECK(decision IN ('Pending','Approved','Rejected')),
+ reviewer INTEGER REFERENCES users, reviewed TEXT, reason TEXT, customer TEXT UNIQUE REFERENCES customers, appointment TEXT
+) STRICT;
+CREATE INDEX IF NOT EXISTS applications_rep ON applications(sales,submitted);
+CREATE UNIQUE INDEX IF NOT EXISTS pending_request ON applications(phone,area COLLATE NOCASE,address COLLATE NOCASE) WHERE decision='Pending';
+CREATE TABLE IF NOT EXISTS referrals(
+ sales INTEGER PRIMARY KEY REFERENCES users, code TEXT NOT NULL UNIQUE
+) STRICT;
+CREATE TABLE IF NOT EXISTS earnings(
+ id TEXT PRIMARY KEY, customer TEXT NOT NULL REFERENCES customers, sales INTEGER NOT NULL REFERENCES users,
+ kind TEXT NOT NULL CHECK(kind IN ('Acquisition','Monthly')), period TEXT NOT NULL,
+ receipt TEXT NOT NULL REFERENCES ledger, amount INTEGER NOT NULL CHECK(amount>0),
+ payout TEXT UNIQUE REFERENCES ledger, hold INTEGER NOT NULL DEFAULT 0,
+ UNIQUE(customer,kind,period)
+) STRICT;
+CREATE UNIQUE INDEX IF NOT EXISTS acquisition ON earnings(customer) WHERE kind='Acquisition';
+CREATE INDEX IF NOT EXISTS earnings_owner ON earnings(sales,kind,period);
+CREATE INDEX IF NOT EXISTS invoice_due ON invoices(due);
+
+CREATE TABLE IF NOT EXISTS messages(
+ id INTEGER PRIMARY KEY AUTOINCREMENT, ticket TEXT NOT NULL REFERENCES tickets,
+ uid INTEGER NOT NULL REFERENCES users, message TEXT NOT NULL, created TEXT NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS messages_ticket ON messages(ticket,id);
+CREATE TABLE IF NOT EXISTS message_archive(
+ id INTEGER PRIMARY KEY, ticket TEXT NOT NULL REFERENCES tickets, uid INTEGER NOT NULL REFERENCES users,
+ message TEXT NOT NULL, created TEXT NOT NULL, archived TEXT NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS archived_messages ON message_archive(ticket,id);
+CREATE TABLE IF NOT EXISTS documents(
+ invoice TEXT NOT NULL REFERENCES invoices, kind TEXT NOT NULL, content BLOB NOT NULL, created TEXT NOT NULL,
+ PRIMARY KEY(invoice,kind)
+) STRICT;
+CREATE TABLE IF NOT EXISTS obligations(
+ id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE, amount INTEGER NOT NULL, dueDay INTEGER NOT NULL, firstMonth TEXT NOT NULL
+) STRICT;
+CREATE TABLE IF NOT EXISTS bill_payments(
+ bill TEXT NOT NULL REFERENCES obligations, period TEXT NOT NULL, entry TEXT UNIQUE NOT NULL REFERENCES ledger,
+ PRIMARY KEY(bill,period)
+) STRICT;
+CREATE TABLE IF NOT EXISTS transfers(
+ id TEXT PRIMARY KEY, reference TEXT NOT NULL UNIQUE COLLATE NOCASE, date TEXT NOT NULL, amount INTEGER NOT NULL,
+ origin TEXT NOT NULL, destination TEXT NOT NULL, maker INTEGER NOT NULL REFERENCES users
+) STRICT;
+CREATE TABLE IF NOT EXISTS payroll_access(uid INTEGER PRIMARY KEY REFERENCES users) STRICT;
+CREATE TABLE IF NOT EXISTS payroll(
+ id TEXT PRIMARY KEY, employee TEXT NOT NULL COLLATE NOCASE, name TEXT NOT NULL, position TEXT NOT NULL,
+ period TEXT NOT NULL, base INTEGER NOT NULL, allowance INTEGER NOT NULL, extra INTEGER NOT NULL, deduction INTEGER NOT NULL,
+ net INTEGER NOT NULL, note TEXT NOT NULL, maker INTEGER NOT NULL REFERENCES users, checker INTEGER REFERENCES users,
+ entry TEXT UNIQUE REFERENCES ledger, pdf BLOB, UNIQUE(employee,period), CHECK(maker<>checker)
+) STRICT;
+CREATE TRIGGER IF NOT EXISTS distinct_transfer BEFORE INSERT ON ledger
+WHEN EXISTS(SELECT 1 FROM transfers WHERE reference=NEW.reference)
+BEGIN SELECT RAISE(ABORT,'UNIQUE constraint failed: transaction reference'); END;
+CREATE TABLE IF NOT EXISTS work(
+ ticket TEXT PRIMARY KEY REFERENCES tickets, technician INTEGER NOT NULL REFERENCES users,
+ started TEXT, finished TEXT, material TEXT, optical TEXT, port TEXT
+) STRICT;
+CREATE TABLE IF NOT EXISTS field_jobs(
+ id TEXT PRIMARY KEY, technician INTEGER NOT NULL REFERENCES users, category TEXT NOT NULL, location TEXT NOT NULL,
+ area TEXT NOT NULL, details TEXT NOT NULL, started TEXT NOT NULL, finished TEXT NOT NULL, verified TEXT,
+ reviewer INTEGER REFERENCES users
+) STRICT;
+CREATE TABLE IF NOT EXISTS evidence(
+ id INTEGER PRIMARY KEY, job TEXT NOT NULL, technician INTEGER NOT NULL REFERENCES users,
+ content BLOB NOT NULL, created TEXT NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS job_photos ON evidence(job,technician);
+CREATE TABLE IF NOT EXISTS network_assets(
+ area TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, lat REAL NOT NULL, lon REAL NOT NULL,
+ specification TEXT NOT NULL, status TEXT NOT NULL, ports INTEGER NOT NULL, used INTEGER NOT NULL,
+ reserved INTEGER NOT NULL, damaged INTEGER NOT NULL, parent TEXT NOT NULL, onu TEXT NOT NULL, alarm TEXT NOT NULL,
+ sampled TEXT NOT NULL, PRIMARY KEY(area,name)
+) STRICT;
+CREATE TABLE IF NOT EXISTS attendance(
+ technician INTEGER NOT NULL REFERENCES users, period TEXT NOT NULL, scheduled INTEGER NOT NULL,
+ attended INTEGER NOT NULL, leave INTEGER NOT NULL, sick INTEGER NOT NULL, PRIMARY KEY(technician,period)
 ) STRICT;

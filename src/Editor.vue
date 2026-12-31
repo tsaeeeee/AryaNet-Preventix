@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed } from 'vue'
+import JobEvidence from './JobEvidence.vue'
 import { X, Printer, Copy, ExternalLink } from '@lucide/vue'
 import { api, rp, month, fmt, duration, labelFor, choices } from './format'
 const props = defineProps({ db: Object, kind: String, item: Object })
@@ -10,15 +11,19 @@ const k = props.kind,
 const edit = !!r.id,
   noc = db.me.role === 'NOCC',
   tech = db.me.role === 'Teknisi',
-  sales = db.me.role === 'Sales',
+  sales = ['Sales', 'Partner'].includes(db.me.role),
   fin = db.me.role === 'Finance'
 const busy = ref(false),
   error = ref(''),
   copied = ref(false)
 const f = ref({
   date: db.day,
-  state: db.me.role === 'Sales' ? 'Pemasangan' : 'Aktif',
+  period: db.period,
+  additional: [],
+  ...(k === 'payroll' ? { allowance: 0, extra: 0, deduction: 0 } : {}),
+  state: sales ? 'Pemasangan' : 'Aktif',
   dueDay: 10,
+  ...(k === 'review' ? { decision: 'Approved', appointment: db.day } : {}),
   commission: 0,
   sales: null,
   via: 'BCA',
@@ -54,8 +59,50 @@ const f = ref({
 const c = computed(() =>
   db.customers.find((c) => c.id === f.value.customer || c.id === r.customer),
 )
+const payrollFields = {
+  base: 'Base pay',
+  allowance: 'Allowances',
+  extra: 'Overtime / bonus',
+  deduction: 'Deductions',
+}
+const additional = (db.openInvoices || []).filter(
+  (i) => i.customer === r.customer && i.id !== r.id,
+)
+const total = computed(
+  () =>
+    r.price +
+    additional
+      .filter((i) => f.value.additional.includes(i.id))
+      .reduce((n, i) => n + i.price, 0),
+)
+const indicators = [
+  'Resolved within 24 h · 25%',
+  'Repeat incidents · 30%',
+  'On-time installs · 15%',
+  'Jobs / present day · 10%',
+  'Complete reports · 10%',
+  'Attendance · 10%',
+]
 const titles = {
-  customer: edit ? 'Customer details' : 'New customer',
+  field: 'New field report',
+  job: 'Field report',
+  attendance: 'Import attendance',
+  network: 'Import network snapshot',
+  employee: 'Performance details',
+  asset: 'Asset snapshot',
+  bill: 'New monthly bill',
+  billPay: 'Pay recurring bill',
+  transfer: 'Transfer funds',
+  payroll: 'Prepare payslip',
+  slip: 'Payslip details',
+  salary: 'Record salary payment',
+  review: 'Coverage review',
+  application: 'Application details',
+  customer: edit
+    ? 'Customer details'
+    : sales
+      ? 'New application'
+      : 'New customer',
   invoice: 'Customer invoice',
   payment: 'Verify payment',
   cash: 'Record transaction',
@@ -78,6 +125,18 @@ const titles = {
   simulate: 'Simulate payment',
 }
 const path = {
+  field: 'field',
+  job: noc && !r.verified ? 'field/' + r.id + '/verify' : null,
+  attendance: 'attendance',
+  network: 'network',
+  bill: 'bills',
+  billPay: 'bills/' + r.id,
+  transfer: 'transfers',
+  payroll: 'payroll',
+  slip:
+    !r.checker && r.maker !== db.me.id ? 'payroll/' + r.id + '/approve' : null,
+  salary: 'payroll/' + r.id + '/pay',
+  review: 'review/' + r.id,
   customer: edit ? 'customers/' + r.id : 'customers',
   payment: 'payments',
   cash: 'cash',
@@ -93,7 +152,7 @@ const path = {
   retire: 'plans/' + r.id + '/retire',
   complaint: 'complaints',
   toggle: 'users/' + r.id + '/toggle',
-  payout: 'payout/' + r.id,
+  payout: (String(r.id).startsWith('FEE-') ? 'fees/' : 'payout/') + r.id,
   simulate: 'simulate/' + r.id,
 }
 const readonly =
@@ -105,6 +164,13 @@ const readonly =
   (k === 'receipt' && (r.reconciled || !r.maker || r.maker === db.me.id))
 const label =
   {
+    job: 'Verify work',
+    attendance: 'Import recap',
+    network: 'Import snapshot',
+    slip: 'Approve payslip',
+    salary: 'Confirm payment',
+    billPay: 'Confirm payment',
+    review: 'Submit decision',
     payment: 'Confirm payment',
     retire: 'Deactivate',
     complaint: 'Submit report',
@@ -138,12 +204,45 @@ async function copy() {
 }
 async function submit(endpoint = path[k]) {
   if (busy.value || !endpoint || readonly) return
-  if (['cash', 'payment', 'payout'].includes(k) && !f.value.confirm) return
+  if (
+    ['cash', 'payment', 'payout', 'billPay', 'salary', 'transfer'].includes(
+      k,
+    ) &&
+    !f.value.confirm
+  )
+    return
   busy.value = true
   error.value = ''
   try {
     const payload =
       k === 'complaint' ? { title: f.value.title } : { ...f.value }
+    if (k === 'ticket') delete payload.photos
+    if (k === 'field') {
+      for (const key of ['started', 'finished'])
+        payload[key] = new Date(payload[key] + '+07:00').toISOString()
+    }
+    if (k === 'network') {
+      try {
+        payload.assets = JSON.parse(payload.snapshot)
+      } catch {
+        throw Error('Paste a valid JSON array.')
+      }
+      delete payload.snapshot
+    }
+    if (k === 'attendance') {
+      payload.rows = payload.csv
+        .trim()
+        .split(/\r?\n/)
+        .map((row) => {
+          const cells = row.split(/[,;]/).map((x) => x.trim())
+          if (cells.length !== 5 || cells.some((x) => !/^\d+$/.test(x)))
+            throw Error('Each row needs five whole numbers.')
+          return cells.map(Number)
+        })
+      delete payload.csv
+    }
+    if (k === 'review' && payload.decision === 'Rejected')
+      delete payload.appointment
     if (k === 'user') {
       if (payload.role !== 'Customer') delete payload.customerRef
       if (payload.role !== 'NOCC') {
@@ -153,6 +252,10 @@ async function submit(endpoint = path[k]) {
       if (!payload.site?.trim()) delete payload.site
     }
     for (const key of [
+      'base',
+      'allowance',
+      'extra',
+      'deduction',
       'price',
       'commission',
       'dueDay',
@@ -206,6 +309,49 @@ async function submit(endpoint = path[k]) {
         </button>
       </header>
       <div class="body">
+        <template v-if="['application', 'review'].includes(k)">
+          <div>
+            <small>{{ r.id }} · {{ r.source }} · {{ r.rep }}</small>
+            <h2>{{ r.name }}</h2>
+            {{ r.phone }}
+          </div>
+          <p>
+            {{ r.address }} · {{ r.area }}<br />{{ r.plan }} ·
+            {{ rp(r.price) }} / month
+          </p>
+          <template v-if="k === 'review' && !readonly">
+            <v-select
+              v-model="f.decision"
+              label="Feasibility decision"
+              :items="['Approved', 'Rejected']"
+            />
+            <v-text-field
+              v-if="f.decision === 'Approved'"
+              v-model="f.appointment"
+              type="date"
+              label="Installation date"
+              :min="db.day"
+              required
+            />
+            <v-text-field
+              v-model="f.reason"
+              label="Coverage findings or reason"
+              required
+              maxlength="120"
+            />
+            <p class="note">
+              {{
+                f.decision === 'Approved'
+                  ? 'Confirm network coverage and capacity. Approval creates one installation ticket.'
+                  : 'This will close the application without creating a customer or a ticket.'
+              }}
+            </p>
+          </template>
+          <p v-else class="note">
+            {{ r.decision }} · {{ r.reason || 'Awaiting coverage review' }}
+            <br v-if="r.ticket" />{{ r.ticket }} {{ r.appointment }}
+          </p>
+        </template>
         <template v-if="k === 'customer'">
           <div v-if="edit" class="note">
             {{ r.id }} · Registered on {{ fmt(r.created) }}
@@ -229,6 +375,7 @@ async function submit(endpoint = path[k]) {
               class="wide"
               v-model="f.address"
               label="Installation address"
+              :required="sales && !edit"
             />
             <template v-if="sales && !edit">
               <v-select
@@ -271,6 +418,7 @@ async function submit(endpoint = path[k]) {
               required
             />
             <v-select
+              v-if="!sales || edit"
               v-model="f.state"
               label="Status"
               :readonly="!fin || r.state === 'Pemasangan'"
@@ -291,11 +439,12 @@ async function submit(endpoint = path[k]) {
               <v-select
                 v-model="f.sales"
                 label="Sales rep (optional)"
-                :items="options(['Sales'])"
+                :items="options(['Sales', 'Partner'])"
                 clearable
               />
               <v-text-field
                 v-model="f.commission"
+                v-if="edit || f.state !== 'Pemasangan' || !f.sales"
                 label="One-time commission (Rp)"
                 min="0"
                 type="number"
@@ -305,11 +454,13 @@ async function submit(endpoint = path[k]) {
           </fieldset>
           <p class="note">
             {{
-              f.state === 'Pemasangan'
-                ? 'Registration creates an installation ticket. The first invoice is issued when NOCC confirms completion.'
-                : edit
-                  ? 'Fee changes apply to future invoices. Status changes only affect Preventix.'
-                  : 'The full monthly fee will be billed immediately.'
+              !edit && (sales || (f.sales && f.state === 'Pemasangan'))
+                ? 'Admin will check coverage before an installation ticket is issued.'
+                : f.state === 'Pemasangan'
+                  ? 'Registration creates an installation ticket. The first invoice is issued when NOCC confirms completion.'
+                  : edit
+                    ? 'Fee changes apply to future invoices. Status changes only affect Preventix.'
+                    : 'The full monthly fee will be billed immediately.'
             }}
           </p>
         </template>
@@ -347,6 +498,15 @@ async function submit(endpoint = path[k]) {
             <button class="secondary-action row" type="button" @click="print">
               <Printer :size="15" />Print
             </button>
+            <a class="text-link" :href="'/api/documents/' + r.id + '/invoice'"
+              >Invoice PDF</a
+            >
+            <a
+              v-if="r.payment"
+              class="text-link"
+              :href="'/api/documents/' + r.id + '/receipt'"
+              >Receipt PDF</a
+            >
             <template v-if="fin && !db.readOnly && !r.payment">
               <button
                 class="secondary-action"
@@ -421,9 +581,139 @@ async function submit(endpoint = path[k]) {
             required
           />
         </template>
-        <template v-if="k === 'payment' || k === 'cash' || k === 'payout'">
+        <template v-if="k === 'bill'">
+          <p class="note">
+            First month · {{ month(db.period) }}. This amount repeats every
+            month.
+          </p>
+          <v-text-field
+            label="Bill name or supplier"
+            v-model="f.name"
+            maxlength="90"
+            required
+          />
+          <v-text-field
+            label="Monthly amount (Rp)"
+            v-model="f.amount"
+            type="number"
+            min="1"
+            required
+          />
+          <v-text-field
+            label="Due day of month"
+            v-model="f.dueDay"
+            type="number"
+            min="1"
+            max="31"
+            required
+          />
+        </template>
+        <template v-if="k === 'transfer'">
+          <v-text-field label="From custodian" v-model="f.origin" required />
+          <v-text-field label="To custodian" v-model="f.destination" required />
+          <v-text-field
+            label="Amount (Rp)"
+            type="number"
+            min="1"
+            v-model="f.amount"
+            required
+          />
+          <v-text-field
+            label="Date"
+            type="date"
+            :max="db.day"
+            v-model="f.date"
+            required
+          />
+          <v-text-field
+            label="Transfer reference"
+            v-model="f.reference"
+            required
+          />
+          <v-checkbox
+            label="I have checked both custodians and the amount"
+            v-model="f.confirm"
+          />
+        </template>
+        <template v-if="k === 'payroll'">
+          <b>{{ month(db.period) }}</b>
+          <v-text-field label="Employee ID" v-model="f.employee" required />
+          <v-text-field label="Employee name" v-model="f.name" required />
+          <v-text-field label="Position" v-model="f.position" required />
+          <div class="fields">
+            <v-text-field
+              v-for="(label, key) of payrollFields"
+              :key="key"
+              :label="label + ' (Rp)'"
+              v-model="f[key]"
+              type="number"
+              min="0"
+              required
+            />
+          </div>
+          <v-text-field label="Note" v-model="f.note" maxlength="120" />
+          <p class="note">
+            Net pay ·
+            {{ rp(+f.base + +f.allowance + +f.extra - f.deduction || 0) }}
+          </p>
+        </template>
+        <article v-if="k === 'slip'" class="invoice">
+          <small>{{ r.id }} · {{ month(r.period) }}</small>
+          <h2>{{ r.name }}</h2>
+          <p>{{ r.employee }} · {{ r.position }}</p>
+          <dl>
+            <template v-for="(name, field) of payrollFields" :key="field"
+              ><dt>{{ name }}</dt>
+              <dd>{{ rp(r[field]) }}</dd></template
+            >
+          </dl>
+          <p>{{ r.note }}</p>
+          <b>Net pay · {{ rp(r.net) }}</b>
+          <p v-if="!r.checker && r.maker === db.me.id">
+            Awaiting another payroll officer’s approval.
+          </p>
+          <p v-if="r.entry">Payment · {{ r.entry }}</p>
+          <div v-if="r.checker" class="row space">
+            <a :href="'/api/payroll/' + r.id + '/pdf'" class="text-link"
+              >Download payslip PDF</a
+            ><button
+              type="button"
+              v-if="!r.entry && !readonly"
+              class="text-link"
+              @click="emit('open', 'salary', r)"
+            >
+              Record payment
+            </button>
+          </div>
+        </article>
+        <template
+          v-if="['payment', 'cash', 'payout', 'billPay', 'salary'].includes(k)"
+        >
+          <b v-if="['salary', 'billPay'].includes(k)"
+            >{{ r.name }} · {{ db.period }} · {{ rp(r.net || r.amount) }}</b
+          >
+          <v-select
+            v-if="k === 'payment' && additional.length"
+            v-model="f.additional"
+            label="Other periods paid in this transfer"
+            multiple
+            :items="
+              additional.map((i) => ({
+                title: i.period + ' · ' + rp(i.price),
+                value: i.id,
+              }))
+            "
+            @update:model-value="
+              (ids) =>
+                (f.amount =
+                  r.price +
+                  additional
+                    .filter((i) => ids.includes(i.id))
+                    .reduce((n, i) => n + i.price, 0))
+            "
+          />
           <p v-if="k === 'payment'">
-            {{ r.id }} · {{ r.name }} · <b>{{ rp(r.price) }}</b>
+            {{ r.id }} · {{ r.name }} · <b>{{ rp(total) }}</b>
           </p>
           <p v-if="k === 'payout'">
             {{ db.users.find((u) => u.id === r.sales)?.name }} · {{ r.id }} ·
@@ -446,7 +736,7 @@ async function submit(endpoint = path[k]) {
             />
           </template>
           <v-text-field
-            v-if="k !== 'payout'"
+            v-if="['cash', 'payment'].includes(k)"
             label="Amount (Rp)"
             v-model="f.amount"
             type="number"
@@ -549,8 +839,192 @@ async function submit(endpoint = path[k]) {
             required
           />
         </template>
+        <template v-if="k === 'attendance'">
+          <p class="note">
+            {{ month(db.period) }} · Enter one line per technician. Existing
+            rows for these IDs will be replaced together.
+          </p>
+          <p>
+            Employee ID, scheduled days, days present, approved leave, certified
+            sick days
+          </p>
+          <v-textarea
+            rows="6"
+            v-model="f.csv"
+            placeholder="3,24,22,1,1"
+            required
+            label="CSV rows without headers"
+          />
+        </template>
+        <template v-if="k === 'employee'">
+          <b>{{ r.name }} · {{ month(db.period) }}</b>
+          <template v-if="r.values">
+            <p class="note">
+              {{
+                r.score == null
+                  ? 'Insufficient data'
+                  : 'Score · ' + r.score + ' / 100'
+              }}
+              · {{ r.coverage }}% data coverage
+            </p>
+            <div class="row space" v-for="(n, i) of r.values" :key="i">
+              <span>{{ indicators[i] }}</span
+              ><b>{{
+                n == null
+                  ? 'No data'
+                  : i === 3
+                    ? n.toFixed(2)
+                    : (n * 100).toFixed(1) + '%'
+              }}</b>
+            </div>
+            <small>{{
+              r.hours
+                ? r.hours.attended +
+                  ' days present · ' +
+                  r.hours.scheduled +
+                  ' scheduled'
+                : 'Attendance has not been imported.'
+            }}</small>
+            <small v-if="r.provisional"
+              >The 30-day repeat check is still open for some tickets.</small
+            >
+          </template>
+          <p v-else-if="r.role === 'Finance'">
+            {{ r.total }} entries recorded · {{ r.checked }} reconciled
+          </p>
+          <p v-else>
+            {{ r.total }} submissions · {{ r.approved }} approved ·
+            {{ r.rejected }} rejected · {{ r.activated }} first payments in this
+            period
+          </p>
+        </template>
+        <template v-if="k === 'asset'">
+          <h2>{{ r.name }} · {{ r.kind }}</h2>
+          <p>
+            {{ r.area }} · {{ r.lat }}, {{ r.lon }}<br />{{ r.specification }}
+          </p>
+          <p>
+            {{ r.available }} free of {{ r.ports }} ports · {{ r.used }} used ·
+            {{ r.reserved }} reserved · {{ r.damaged }} damaged
+          </p>
+          <p v-if="r.parent">Upstream · {{ r.parent }}</p>
+          <p v-if="r.onu">ONU · {{ r.onu }}</p>
+          <p v-if="r.alarm" class="red">{{ r.alarm }}</p>
+          <p class="note">{{ r.status }} · {{ fmt(r.sampled, true) }}</p>
+        </template>
+        <template v-if="k === 'network'">
+          <p>
+            Import up to 100 sites in {{ db.me.area }}. This updates local
+            monitoring data only. The last known sample is retained until
+            replaced.
+          </p>
+          <v-textarea
+            v-model="f.snapshot"
+            rows="7"
+            required
+            label="Network snapshot (JSON array)"
+          />
+          <button
+            type="button"
+            class="text-link"
+            @click="
+              f.snapshot = JSON.stringify(
+                [
+                  {
+                    kind: 'ODP',
+                    name: 'ODP-01',
+                    specification: '1:8 splitter',
+                    lat: -7.97,
+                    lon: 112.66,
+                    ports: 8,
+                    used: 3,
+                    reserved: 1,
+                    damaged: 0,
+                    status: 'Sample',
+                    sampled: new Date().toISOString(),
+                  },
+                ],
+                null,
+                2,
+              )
+            "
+          >
+            Load example format
+          </button>
+        </template>
+        <template v-if="k === 'field'">
+          <v-text-field
+            label="Task"
+            v-model="f.category"
+            placeholder="New ODP installation"
+            required
+          />
+          <v-select label="Review area" :items="db.areas" v-model="f.area" />
+          <v-text-field
+            label="Location or asset"
+            v-model="f.location"
+            required
+          />
+          <v-text-field
+            label="Started (WIB)"
+            type="datetime-local"
+            v-model="f.started"
+            required
+          />
+          <v-text-field
+            label="Finished (WIB)"
+            type="datetime-local"
+            v-model="f.finished"
+            required
+          />
+          <v-textarea
+            label="Work performed"
+            rows="3"
+            v-model="f.details"
+            required
+          />
+          <small
+            >Open your submitted report to attach photos before
+            verification.</small
+          >
+        </template>
+        <template v-if="k === 'job'">
+          <b>{{ r.category }} · {{ r.location }}</b>
+          <p>{{ r.name }} · {{ r.area }}</p>
+          <p>{{ r.details }}</p>
+          <JobEvidence :job="r" :writable="tech && !r.verified && !readonly" />
+        </template>
         <template v-if="k === 'ticket'">
-          <b>{{ r.id }} · {{ r.title }}</b>
+          <JobEvidence :job="r" :writable="tech && !readonly" />
+          <div class="fields" v-if="tech || r.finished">
+            <v-text-field
+              label="ODP port"
+              :readonly="noc || !!readonly"
+              v-model="f.port"
+            />
+            <v-text-field
+              label="Optical power"
+              :readonly="noc || !!readonly"
+              v-model="f.optical"
+            />
+            <v-text-field
+              label="Materials used"
+              :readonly="noc || !!readonly"
+              v-model="f.material"
+              class="wide"
+            />
+          </div>
+          <div class="row space">
+            <b>{{ r.id }} · {{ r.title }}</b
+            ><button
+              v-if="noc"
+              class="text-link"
+              type="button"
+              @click="emit('open', 'chat', r)"
+            >
+              Conversation
+            </button>
+          </div>
           <p>
             {{
               [c.name, c.phone, c.area, c.address || c.pppoe, c.plan]
@@ -762,6 +1236,7 @@ async function submit(endpoint = path[k]) {
                 'NOCC',
                 'Teknisi',
                 'Sales',
+                'Partner',
                 'Customer',
               ])
             "
@@ -827,7 +1302,16 @@ async function submit(endpoint = path[k]) {
           v-if="path[k] && !readonly"
           color="primary"
           :loading="busy"
-          :disabled="['cash', 'payment', 'payout'].includes(k) && !f.confirm"
+          :disabled="
+            [
+              'cash',
+              'payment',
+              'payout',
+              'billPay',
+              'salary',
+              'transfer',
+            ].includes(k) && !f.confirm
+          "
           type="submit"
           >{{ label }}</v-btn
         >

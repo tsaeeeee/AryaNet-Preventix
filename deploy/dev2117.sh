@@ -9,8 +9,9 @@ cd "$(dirname "$0")/.."
 project=aryanet-preventix-2117
 state="$HOME/.local/share/$project"
 action=${1:-deploy}
-case "$action" in deploy|status|stop) ;; *) fail "Use deploy, status or stop." ;; esac
-for tool in git docker curl flock ss openssl tar; do command -v "$tool" >/dev/null || fail "Missing $tool"; done
+case "$action" in deploy|direct|local|status|stop) ;; *) fail "Use deploy, direct, local, status or stop." ;; esac
+source deploy/direct2117.sh
+for tool in git docker curl flock ss openssl tar sha256sum; do command -v "$tool" >/dev/null || fail "Missing $tool"; done
 [[ ! -L $state ]] || fail "Unexpected state directory link"
 mkdir -p "$state"
 [[ -O $state ]] || fail "Check ownership of $state"
@@ -18,7 +19,8 @@ chmod 700 "$state"
 exec 9>"$state/lock"
 flock -n 9 || fail "Another Preventix operation is in progress"
 
-unset DEV_TAG DEV_DATA DEV_UID DEV_GID COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES
+unset DEV_TAG DEV_IMAGE DEV_APP DEV_DATA DEV_UID DEV_GID COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES
+unset DEV_BIND_IP DEV_WEB_IP DEV_WEB_PORT DEV_CLIENT_IP DEV_HTTPS_DIR
 unset DOCKER_CONTEXT DOCKER_HOST DOCKER_TLS_VERIFY DOCKER_CERT_PATH
 engine=(docker --host unix:///var/run/docker.sock)
 if ! "${engine[@]}" info >/dev/null 2>&1; then
@@ -29,7 +31,9 @@ dk() { "${engine[@]}" "$@"; }
 dc() {
   local config=$1
   shift
-  dk compose --env-file "$config" -p "$project" -f compose.dev2117.yaml "$@"
+  local files=(-f compose.dev2117.yaml)
+  if grep -q '^DEV_BIND_IP=' "$config"; then files+=(-f compose.dev2117.direct.yaml); fi
+  dk compose --env-file "$config" -p "$project" "${files[@]}" "$@"
 }
 dk compose version
 active="$state/active.env"
@@ -40,9 +44,9 @@ if [[ -n $container ]]; then
   label=$(dk inspect -f '{{index .Config.Labels "id.aryanet.preventix.instance"}}' "$container")
   [[ $label == synthetic-2117 ]] || fail "Unrecognized container, leaving it untouched"
 fi
-if [[ $action != deploy ]]; then
+if [[ $action == status || $action == stop ]]; then
   [[ -n $container ]] || fail "No managed demo container found"
-  if [[ $action == status ]]; then dc "$active" ps -a; else dc "$active" stop preventix; fi
+  if [[ $action == status ]]; then dc "$active" ps -a; show_access; else dc "$active" stop preventix; fi
   exit 0
 fi
 
@@ -61,50 +65,95 @@ if [[ -n $listeners || -n $published ]]; then
   [[ -z $listeners || $(awk '{print $4}' <<<"$listeners" | sort -u) == 127.0.0.1:18092 ]] || fail "Conflicting listener on 18092"
 fi
 
+select_access "$@"
+
+check_memory() {
+  local available
+  available=$(awk '/^MemAvailable:/ {print int($2/1024)}' /proc/meminfo)
+  [[ $available =~ ^[0-9]+$ ]] || fail "Cannot determine MemAvailable"
+  echo "VM available: $available MiB. Demo limit: 384 MiB."
+  (( available >= 768 )) || fail "Need 768 MiB available for startup. No services stopped."
+}
+
 verify() {
   local id code
   id=$(dc "$1" ps -q preventix) || return 1
   [[ -n $id && $(dk port "$id" 8080/tcp) == 127.0.0.1:18092 ]] || return 1
   curl --noproxy '*' -fsS --max-time 5 http://127.0.0.1:18092/ | grep -q 'id="app"' || return 1
   code=$(curl --noproxy '*' -sS -o /dev/null --max-time 5 -w '%{http_code}' http://127.0.0.1:18092/api/state) || return 1
-  [[ $code == 401 ]]
+  [[ $code == 401 ]] && verify_access "$1" "$id"
 }
 start() { dc "$1" up -d --no-build --wait --wait-timeout 120 preventix && verify "$1"; }
 success() {
+  if [[ -n $tls ]]; then cp "$tls/server.crt" "$state/direct.crt"; fi
   echo "PREVENTIX_DEV_2117_OK $tag"
-  echo "Loopback only, 127.0.0.1:18092. Synthetic data."
+  show_access
   echo "Private demo logins saved in $accounts"
 }
 if [[ -f $active ]]; then
   [[ -s $accounts && -O $accounts && ! -L $accounts ]] || fail "Demo accounts file is missing or invalid"
   prior=$(sed -n 's/^DEV_DATA=//p' "$active")
   [[ $prior == "$state"/data.* && -f "$prior/synthetic.sqlite" ]] || fail "Expected demo data is missing"
-  if grep -Fxq "DEV_TAG=$tag" "$active"; then
+  if [[ $changed == no ]] && grep -Fxq "DEV_TAG=$tag" "$active"; then
+    if [[ -n $container ]] && verify "$active"; then
+      success
+      exit 0
+    fi
+    check_memory
     start "$active" || fail "Existing release could not start or pass verification"
     success
     exit 0
   fi
 fi
 
+check_memory
 root=$(dk info --format '{{.DockerRootDir}}')
 free=$(df -Pk "$root" | awk 'END{print $4}')
 (( free >= 2097152 )) || fail "Need at least 2 GiB of free space on the Docker filesystem"
-awk '/^MemAvailable:/{ok=$2>=1572864} END{exit !ok}' /proc/meminfo || fail "Less than 1.5 GiB of available RAM for build"
+free=$(df -Pk "$state" | awk 'END{print $4}')
+(( free >= 262144 )) || fail "Need 256 MiB for releases and database copies"
+
+# The single-branch checkout does not normally fetch build artifacts.
+read -r bundle checksum < deploy/dev2117.bundle
+[[ $bundle =~ ^[a-f0-9]{40}$ && $checksum =~ ^[a-f0-9]{64}$ ]] || fail "Invalid release manifest"
+echo "Checking prebuilt UI and runtime dependencies"
+if ! git cat-file -e "$bundle:deploy/dev2117.tgz" 2>/dev/null; then
+  git fetch --no-tags origin refs/heads/build/dev2117:refs/remotes/origin/build/dev2117
+fi
+git diff --quiet "$bundle" "$tag" -- src public server/labels.js package.json package-lock.json index.html vite.config.js ||
+  fail "Prebuilt assets need refreshing for this checkout"
+app=$(mktemp -d "$state/app.XXXXXXXX")
+(
+  archive=$(mktemp "$state/bundle.XXXXXXXX")
+  trap 'rm -f -- "$archive"' EXIT
+  git show "$bundle:deploy/dev2117.tgz" > "$archive"
+  printf '%s  %s\n' "$checksum" "$archive" | sha256sum --check --status || fail "Release checksum mismatch"
+  tar --no-same-owner -xzf "$archive" -C "$app" dist node_modules
+)
+git archive --format=tar "$tag" server package.json | tar -xf - -C "$app"
+mkdir "$app/data"
+[[ -s $app/dist/index.html && -s $app/server/dev2117.js && -s $app/node_modules/express/package.json ]] ||
+  fail "Incomplete release"
+
+# Pull only the official runtime if absent. Pin the exact local digest for rollback.
+runtime=node:24-bookworm-slim
+if ! dk image inspect "$runtime" >/dev/null 2>&1; then dk pull "$runtime"; fi
+image=$(dk image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$runtime" |
+  awk '/^(docker.io\/library\/)?node@sha256:/ && !found {print; found=1}')
+[[ $image =~ ^(docker\.io/library/)?node@sha256:[a-f0-9]{64}$ ]] || fail "No verified Node runtime digest"
 data=$(mktemp -d "$state/data.XXXXXXXX")
 candidate="$state/candidate.env"
-printf 'DEV_UID=%s\nDEV_GID=%s\nDEV_TAG=%s\nDEV_DATA=%s\n' "$(id -u)" "$(id -g)" "$tag" "$data" > "$candidate"
+printf 'DEV_UID=%s\nDEV_GID=%s\nDEV_TAG=%s\nDEV_DATA=%s\nDEV_APP=%s\nDEV_IMAGE=%s\n' \
+  "$(id -u)" "$(id -g)" "$tag" "$data" "$app" "$image" > "$candidate"
+if [[ -n $bind ]]; then
+  printf 'DEV_BIND_IP=%s\nDEV_WEB_IP=%s\nDEV_WEB_PORT=%s\nDEV_CLIENT_IP=%s\nDEV_HTTPS_DIR=%s\n' \
+    "$bind" "$web" "$web_port" "$client" "$tls" >> "$candidate"
+fi
 dc "$candidate" config --quiet
-echo "Building Preventix $tag before touching the running service"
-(
-  build=$(mktemp -d "$state/build.XXXXXXXX")
-  trap 'rm -rf -- "$build"' EXIT
-  # Only tracked files, with readable container permissions even after a private clone.
-  git -c tar.umask=0022 archive --format=tar "$tag" | (umask 022; tar -xf - -C "$build")
-  cd "$build"
-  dc "$candidate" build preventix
-)
+check_memory
 changes=$(git status --porcelain)
-[[ $(git rev-parse HEAD) == "$tag" && -z $changes ]] || fail "Checkout changed during build"
+[[ $(git rev-parse HEAD) == "$tag" && -z $changes ]] || fail "Checkout changed during preparation"
+echo "Starting prebuilt Preventix $tag"
 
 # Keep the old database intact for recovery. Only the candidate writes its copy.
 recover() {
@@ -140,6 +189,15 @@ else
   dc "$candidate" run --rm -T --no-deps preventix node server/dev2117.js init < "$accounts"
   trap recover EXIT
 fi
+owner="$state/owner.txt"
+if [[ ! -e $owner ]]; then
+  temp=$(mktemp "$state/owner.XXXXXXXX")
+  printf 'owner@demo.test %s\n' "$(openssl rand -hex 16)" > "$temp"
+  mv "$temp" "$owner"
+fi
+[[ -s $owner && -O $owner && ! -L $owner ]] || fail "Invalid demo owner file"
+chmod 600 "$owner"
+dc "$candidate" run --rm -T --no-deps preventix node server/onboard.js demo < "$owner"
 start "$candidate" || fail "Demo startup or HTTP checks failed"
 mv "$candidate" "$active"
 trap - EXIT

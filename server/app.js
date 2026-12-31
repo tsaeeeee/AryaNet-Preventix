@@ -1,3 +1,9 @@
+import { attendance } from './performance.js'
+import { fieldRoutes, fieldState } from './field.js'
+import { financeRoutes, financeState, allocate } from './finance.js'
+import { portal, talk } from './portal.js'
+import { referrer, referral } from './sales.js'
+import { customerAuth } from './customer-auth.js'
 import express from 'express'
 import helmet from 'helmet'
 import { rateLimit } from 'express-rate-limit'
@@ -18,14 +24,16 @@ import {
 } from './core.js'
 import {
   cashEntry,
+  payFee,
   payout,
-  manualPay,
   cycle,
   followup,
   settle,
 } from './billing.js'
 import {
   createTicket,
+  review,
+  submitApplication,
   saveCustomer,
   report,
   updateTicket,
@@ -97,8 +105,10 @@ export function createApp(
   {
     demo = false,
     key = '',
+    sendOtp = null,
     monitorToken = '',
     secure = true,
+    requireCustomerOtp = secure || demo || !!sendOtp,
     readOnly = false,
     keys = null,
     routers = () => [],
@@ -116,6 +126,7 @@ export function createApp(
       },
     }),
   )
+  app.use('/api/photos', express.json({ limit: '760kb' }))
   app.use('/api', express.json({ limit: '32kb' }), (req, res, next) => {
     res.set('Cache-Control', 'no-store')
     if (
@@ -152,6 +163,31 @@ export function createApp(
         res.json(db.tx(() => observe(db, req.body)))
       },
     )
+  const publicLimit = rateLimit({
+    windowMs: 900000,
+    limit: 40,
+    message: { error: 'Please try again later.' },
+  })
+  app.get('/api/referral/:code', publicLimit, (req, res) => {
+    referrer(db, req.params.code)
+    res.json({
+      plans: db.all(
+        'SELECT id,name,price FROM plans WHERE enabled=1 ORDER BY name',
+      ),
+    })
+  })
+  app.post('/api/referral/:code', publicLimit, (req, res) => {
+    db.tx(() =>
+      submitApplication(
+        db,
+        referrer(db, req.params.code),
+        { ...req.body, dueDay: 10 },
+        'Referral',
+      ),
+    )
+    res.json({ ok: true })
+  })
+  const authenticateCustomer = customerAuth(db, { demo, sendOtp })
   const cookie = { httpOnly: true, secure, sameSite: 'strict', path: '/' }
   app.post(
     '/api/login',
@@ -162,11 +198,12 @@ export function createApp(
       message: { error: 'Too many sign-in attempts. Try again later.' },
     }),
     async (req, res) => {
-      const { email, password, otp } = z
+      const { email, password, otp, challenge } = z
         .object({
           email: z.email(),
           password: z.string().max(160),
           otp: z.string().max(6).optional(),
+          challenge: z.string().length(40).optional(),
         })
         .parse(req.body)
       const user = db.one(
@@ -185,6 +222,19 @@ export function createApp(
         audit(db, user ? actor(user) : 'Unknown', 'Sign-in failed', '-')
         throw new Problem(
           'Check your email, password and authentication code.',
+          401,
+        )
+      }
+      if (user.role === 'Customer' && requireCustomerOtp) {
+        const step = await authenticateCustomer(user, otp, challenge)
+        if (step) return res.status(202).json(step)
+        check(
+          db.one(
+            'SELECT id FROM users WHERE id=? AND hash=? AND enabled=1',
+            user.id,
+            user.hash,
+          ),
+          'Sign in again',
           401,
         )
       }
@@ -232,8 +282,11 @@ export function createApp(
       .string()
       .regex(/^20\d\d-(0[1-9]|1[0-2])$/)
       .parse(req.query.period || localDate().slice(0, 7))
+    const data = dashboard(db, req.user, period, routers)
+    financeState(db, data)
+    fieldState(db, data)
     res.json({
-      ...dashboard(db, req.user, period, routers),
+      ...data,
       demo,
       readOnly,
       sandbox: demo && !!key && req.user.role === 'Finance',
@@ -248,7 +301,21 @@ export function createApp(
       const out = transaction ? db.tx(call) : await call()
       res.json(out || { ok: true })
     })
-  post('customers', [...finance, 'Sales'], (u, b) =>
+  fieldRoutes(app, post, db)
+  post('attendance', ['Owner'], (u, b) => attendance(db, u, b))
+  financeRoutes(app, post, db, demo, readOnly)
+  portal(app, db, { demo, readOnly })
+  post('conversations/:id', ['Customer', 'NOCC', 'Admin'], (u, b, id) =>
+    talk(db, u, id, b),
+  )
+  post('review/:id', admin, (u, b, id) =>
+    review(db, { ...u, name: actor(u) }, id, b),
+  )
+  post('referral', ['Sales', 'Partner'], (u) => referral(db, u))
+  post('fees/:id', finance, (u, b, id) =>
+    recorded(db, u, payFee(db, actor(u), id, b)),
+  )
+  post('customers', [...finance, 'Sales', 'Partner'], (u, b) =>
     saveCustomer(db, { ...u, name: actor(u) }, b),
   )
   post('customers/:id', finance, (u, b, id) =>
@@ -274,9 +341,7 @@ export function createApp(
   })
   post('cycle', finance, (u) => cycle(db, localDate(), actor(u)))
   post('followup/:id', finance, (u, b, id) => followup(db, id, actor(u), b))
-  post('payments', finance, (u, b) =>
-    recorded(db, u, manualPay(db, actor(u), b)),
-  )
+  post('payments', finance, (u, b) => allocate(db, u, b))
   post('cash', finance, (u, b) => recorded(db, u, cashEntry(db, actor(u), b)))
   post('payout/:id', finance, (u, b, id) => {
     requireCheckedReceipt(db, id)
@@ -311,8 +376,8 @@ export function createApp(
     post('checkout/:id', finance, (u, b, id) => checkout(db, u, id, key), false)
     post('refresh/:id', finance, (u, b, id) => refresh(db, id, key), false)
   }
-  post('tickets', ops, (u, b) => {
-    requireArea(db, u, b.customer)
+  post('tickets', [...ops, ...admin], (u, b) => {
+    if (u.role === 'NOCC') requireArea(db, u, b.customer)
     return createTicket(db, actor(u), b)
   })
   post('complaints', ['Customer'], (u, b) => {
@@ -342,6 +407,11 @@ export function createApp(
     async (u, b, id, token) => ({
       id: await addUser(db, b, actor(u), () => {
         check(
+          b.role !== 'Owner',
+          'Owner accounts are provisioned separately',
+          403,
+        )
+        check(
           !keys || b.role === 'Customer' || keys.has(b.email.toLowerCase()),
           'Set up staff MFA on the server first',
           422,
@@ -361,13 +431,14 @@ export function createApp(
     false,
   )
   post('users/:id/revoke', admin, (u, b, id) => {
-    byId(db, 'users', id)
+    check(byId(db, 'users', id).role !== 'Owner', 'Access denied', 403)
     db.run('DELETE FROM sessions WHERE uid=?', id)
     audit(db, actor(u), 'Revoked all sessions', id)
   })
   post('users/:id/toggle', admin, (u, b, id) => {
     check(u.id !== Number(id), 'You cannot deactivate your own account', 403)
     const target = byId(db, 'users', id)
+    check(target.role !== 'Owner', 'Access denied', 403)
     check(
       !keys ||
         target.enabled ||

@@ -94,8 +94,19 @@ test('API enforces role boundaries, ownership, session invalidation and excludes
   assert.equal((await call('simulate/' + invoice, {}, admin)).status, 404)
   assert.equal((await call('checkout/' + invoice, {}, admin)).status, 404)
   const info = await (await call('state', null, sales)).json()
-  assert.equal(info.customers.length, 1)
-  assert.equal(info.customers[0].state, 'Pemasangan')
+  assert.equal(info.customers.length, 0)
+  assert.equal(info.applications[0].decision, 'Pending')
+  assert.equal((await read(call, noc)).tickets.length, 0)
+  const path = 'review/' + info.applications[0].id
+  const approval = {
+    decision: 'Approved',
+    reason: 'Port available',
+    appointment: localDate(),
+  }
+  assert.equal((await call(path, approval, sales)).status, 403)
+  await post(call, admin, path, approval)
+  assert.equal((await call(path, approval, admin)).status, 409)
+  assert.equal((await read(call, sales)).customers[0].state, 'Pemasangan')
   assert.equal(
     info.invoices.length +
       info.ledger.length +
@@ -304,6 +315,11 @@ test('NOCC area and router site, reassignment and independent PSB verification',
   }
   assert.equal((await call(path, done, two)).status, 403)
   assert.equal((await call(path, done, n)).status, 403)
+  assert.equal(
+    (await call(path, { ...done, status: 'Verifikasi' }, two)).status,
+    422,
+  )
+  await post(call, two, 'work/' + ticket.id + '/start', {})
   await post(call, two, path, { ...done, status: 'Verifikasi' })
   assert.equal(
     db.one('SELECT count(*) n FROM invoices WHERE customer=?', north.id).n,
@@ -335,7 +351,13 @@ test('Sales uses an active server price, cannot award commission or view another
     sales: 77,
     commission: 9999,
   }
-  const { id } = await post(call, sales, 'customers', payload)
+  const { id: application } = await post(call, sales, 'customers', payload)
+  assert.equal(db.one('SELECT count(*) n FROM customers').n, 0)
+  const { customer: id } = await post(call, a, 'review/' + application, {
+    decision: 'Approved',
+    reason: 'Available',
+    appointment: localDate(),
+  })
   const customer = db.one('SELECT * FROM customers WHERE id=?', id)
   assert.equal(customer.price, 150000)
   assert.equal(customer.plan, 'Basic')
@@ -467,4 +489,327 @@ test('shared login accepts a valid staff code only once and issues one secure se
     /; Secure/,
   )
   assert.equal(db.one('SELECT count(*) n FROM sessions').n, 1)
+})
+
+test('Referrals are revocable, reviewed once, rejected sales still count and owners stay isolated', async (t) => {
+  const { db, create, login, call, password } = await setup(t)
+  const admin = await login('Admin'),
+    sales = await login('Sales')
+  const { id: planId } = await post(call, admin, 'plans', {
+    name: 'Fiber',
+    price: 120000,
+  })
+  const { code } = await post(call, sales, 'referral', {})
+  await post(call, '', 'referral/' + code, {
+    ...client,
+    planId,
+    sales: 1,
+    price: 1,
+  })
+  const a = (await read(call, admin)).applications[0]
+  assert.equal(a.sales, 3)
+  assert.equal(a.price, 120000)
+  assert.equal(a.source, 'Referral')
+  await post(call, admin, 'review/' + a.id, {
+    decision: 'Rejected',
+    reason: 'No available port',
+  })
+  assert.equal(db.one('SELECT count(*) n FROM customers').n, 0)
+  assert.equal(db.one('SELECT count(*) n FROM tickets').n, 0)
+  assert.equal((await read(call, sales)).applications[0].decision, 'Rejected')
+  await post(call, sales, 'referral', {})
+  assert.equal((await call('referral/' + code)).status, 404)
+  await create('Partner', 'agent')
+  const partner = await login('agent')
+  assert.equal((await read(call, partner)).applications.length, 0)
+  assert.equal(
+    (
+      await call(
+        'users',
+        { name: 'Owner', password, role: 'Owner', email: 'another@demo.test' },
+        admin,
+      )
+    ).status,
+    403,
+  )
+  const uid = await create('Owner', 'director')
+  const owner = await login('director')
+  assert.equal((await call('users/' + uid + '/toggle', {}, admin)).status, 403)
+  for (const cookie of [
+    sales,
+    partner,
+    admin,
+    await login('Finance'),
+    await login('Teknisi'),
+  ]) {
+    assert.equal((await read(call, cookie)).performance, undefined)
+    assert.equal((await call('attendance', {}, cookie)).status, 403)
+  }
+  const period = localDate().slice(0, 7)
+  await post(call, owner, 'attendance', { period, rows: [[2, 24, 22, 1, 1]] })
+  assert.equal(
+    (
+      await call(
+        'attendance',
+        {
+          period,
+          rows: [
+            [2, 24, 19, 0, 0],
+            [100, 1, 1, 0, 0],
+          ],
+        },
+        owner,
+      )
+    ).status,
+    422,
+  )
+  const kpi = (await read(call, owner)).performance
+  assert.equal(kpi.find((r) => r.id === 2).hours.attended, 22)
+  assert.equal(kpi.find((r) => r.id === 2).score, null)
+  assert.equal(kpi.find((r) => r.id === 3).total, 1)
+  assert.equal(kpi.find((r) => r.id === 3).rejected, 1)
+})
+
+test('Ticket conversations and private PDFs never cross customer boundaries, closed chat archives after 90 days', async (t) => {
+  const { db, login, create, call } = await setup(t)
+  const f = await login('Finance'),
+    admin = await login('Admin')
+  const a = await post(call, f, 'customers', client),
+    b = await post(call, f, 'customers', client)
+  await create('Customer', 'clientA', { customerRef: a.id })
+  await create('Customer', 'clientB', { customerRef: b.id })
+  const ca = await login('clientA'),
+    cb = await login('clientB')
+  const { id } = await post(call, admin, 'tickets', {
+    customer: a.id,
+    priority: 'Normal',
+    title: 'Internal issue',
+    kind: 'GGN',
+  })
+  const path = 'conversations/' + id
+  await post(call, ca, path, { message: 'No signal' })
+  await post(call, admin, path, { message: 'Checking now' })
+  const data = await (await call(path, null, ca)).json()
+  assert.equal(data.messages.length, 2)
+  assert.equal(data.opening, null)
+  assert.equal((await call(path, null, cb)).status, 403)
+  assert.equal((await call(path, { message: 'Cross account' }, cb)).status, 403)
+  const base = 'documents/' + a.invoice + '/'
+  assert.equal((await call(base + 'invoice', null, cb)).status, 404)
+  assert.equal((await call(base + 'receipt', null, ca)).status, 409)
+  const first = await call(base + 'invoice', null, ca)
+  assert.equal(first.headers.get('content-type'), 'application/pdf')
+  const bytes = Buffer.from(await first.arrayBuffer())
+  assert.equal(bytes.subarray(0, 4).toString(), '%PDF')
+  await post(call, f, 'payments', {
+    amount: client.price,
+    date: localDate(),
+    via: 'BCA',
+    account: 'Test',
+    reference: 'REF',
+    invoice: a.invoice,
+  })
+  assert.equal((await call(base + 'receipt', null, ca)).status, 200)
+  assert.deepEqual(
+    Buffer.from(await (await call(base + 'invoice', null, ca)).arrayBuffer()),
+    bytes,
+  )
+  const { archive } = await import('../server/portal.js')
+  db.run(
+    'UPDATE tickets SET closed=? WHERE id=?',
+    new Date(Date.now() - 89 * 86400000).toISOString(),
+    id,
+  )
+  db.tx(() => archive(db))
+  assert.equal(db.one('SELECT count(*) n FROM messages').n, 2)
+  assert.equal((await call(path, { message: 'Closed' }, ca)).status, 409)
+  db.run(
+    'UPDATE tickets SET closed=? WHERE id=?',
+    new Date(Date.now() - 91 * 86400000).toISOString(),
+    id,
+  )
+  db.tx(() => archive(db))
+  assert.equal(db.one('SELECT count(*) n FROM messages').n, 0)
+  assert.equal((await (await call(path, null, ca)).json()).messages.length, 0)
+  assert.equal(
+    (await (await call(path, null, admin)).json()).messages.length,
+    2,
+  )
+})
+test('Customer OTP follows a valid password, never issues a session early and cannot be replayed', async (t) => {
+  let deliveries = []
+  const { call, login, create, password } = await setup(t, {
+    sendOtp: async (number, code) => deliveries.push({ number, code }),
+  })
+  const { id } = await post(call, await login('Finance'), 'customers', client)
+  await create('Customer', 'twofactor', { customerRef: id })
+  const credentials = { email: 'twofactor@demo.test', password }
+  assert.equal(
+    (await call('login', { ...credentials, password: 'wrong' })).status,
+    401,
+  )
+  assert.equal(deliveries.length, 0)
+  const step = await call('login', credentials)
+  assert.equal(step.status, 202)
+  assert.equal(step.headers.get('set-cookie'), null)
+  const { challenge, simulation } = await step.json()
+  assert.equal(simulation, undefined)
+  assert.equal(deliveries[0].number, client.phone)
+  assert.equal((await call('login', credentials)).status, 429)
+  const payload = { ...credentials, challenge, otp: deliveries[0].code }
+  assert.equal((await call('login', payload)).status, 200)
+  assert.equal((await call('login', payload)).status, 401)
+})
+test('Monthly obligations, internal transfers, payroll privileges, two-person approval and one cash out per payment', async (t) => {
+  const { db, login, call, create } = await setup(t)
+  const checker = await create('Finance', 'check')
+  const f = await login('Finance'),
+    other = await login('check')
+  const period = localDate().slice(0, 7),
+    pay = {
+      period,
+      via: 'Cash',
+      date: localDate(),
+      account: 'Office',
+      reference: 'Bill-01',
+      amount: 1,
+    }
+  const { id } = await post(call, f, 'bills', {
+    name: 'Bandwidth',
+    period,
+    dueDay: 31,
+    amount: 750000,
+  })
+  await post(call, f, 'bills/' + id, pay)
+  assert.equal(
+    (await call('bills/' + id, { ...pay, reference: 'duplicate' }, f)).status,
+    409,
+  )
+  assert.equal((await read(call, f)).ledger[0].amount, -750000)
+  await post(call, f, 'transfers', {
+    date: pay.date,
+    origin: 'Field',
+    destination: 'Office',
+    amount: 50000,
+    reference: 'Cash-01',
+  })
+  assert.equal((await read(call, f)).ledger.length, 1)
+  const slip = {
+    employee: 'TECH01',
+    name: 'Tech',
+    position: 'Engineer',
+    base: 4000000,
+    allowance: 500000,
+    extra: 75000,
+    deduction: 25000,
+    period,
+  }
+  assert.equal((await call('payroll', slip, f)).status, 403)
+  db.run('INSERT INTO payroll_access VALUES(4)')
+  const row = await post(call, f, 'payroll', slip)
+  const path = 'payroll/' + row.id
+  assert.equal((await read(call, other)).payroll, undefined)
+  assert.equal((await call(path + '/pdf', null, other)).status, 403)
+  assert.equal((await call(path + '/approve', {}, f)).status, 403)
+  db.run('INSERT INTO payroll_access VALUES(?)', checker)
+  await post(call, other, path + '/approve', {})
+  assert.equal((await call(path + '/pdf', null, f)).status, 200)
+  await post(call, f, path + '/pay', { ...pay, reference: 'Payroll-01' })
+  assert.equal(
+    (await call(path + '/pay', { ...pay, reference: 'Payroll-02' }, f)).status,
+    409,
+  )
+  assert.equal(
+    db.one("SELECT amount FROM ledger WHERE reference='Payroll-01'").amount,
+    -4550000,
+  )
+  assert.equal(
+    (await read(call, f)).balances.find((b) => b.name === 'Office').balance,
+    -5250000,
+  )
+})
+test('Network scope, photos, work timing and standalone jobs follow assignments and service areas', async (t) => {
+  const { db, create, login, call } = await setup(t)
+  const { default: jpeg } = await import('jpeg-js')
+  await create('NOCC', 'north', { area: 'Utara' })
+  await create('NOCC', 'south', { area: 'Selatan' })
+  const north = await login('north'),
+    south = await login('south'),
+    tech = await login('Teknisi')
+  const f = await login('Finance')
+  const asset = {
+    name: 'Cabinet A',
+    lat: -7,
+    lon: 112,
+    kind: 'ODP',
+    ports: 8,
+    used: 5,
+    reserved: 1,
+    damaged: 1,
+    status: 'Normal',
+    specification: '1:8',
+    sampled: now(),
+  }
+  await post(call, north, 'network', { assets: [asset] })
+  assert.equal(
+    (await call('network', { assets: [{ ...asset, used: 7 }] }, north)).status,
+    422,
+  )
+  assert.equal((await read(call, south)).assets.length, 0)
+  assert.equal((await read(call, tech)).assets.length, 0)
+  const { id: customer } = await post(call, f, 'customers', client)
+  const { id } = await post(call, north, 'tickets', {
+    customer,
+    title: 'Service',
+    priority: 'Normal',
+    kind: 'GGN',
+  })
+  await post(call, north, 'tickets/' + id, {
+    technician: 2,
+    revision: 1,
+    status: 'Diproses',
+  })
+  assert.equal((await read(call, tech)).assets[0].available, 1)
+  await post(call, tech, 'work/' + id + '/start', {})
+  const { photo } = await post(call, tech, 'photos/' + id, {
+    photo:
+      'data:image/jpeg;base64,' +
+      jpeg
+        .encode({ data: Buffer.from([255, 0, 0, 255]), width: 1, height: 1 })
+        .data.toString('base64'),
+  })
+  assert.equal((await call('photos/' + photo, null, south)).status, 403)
+  assert.equal(
+    (await call('photos/' + photo, null, north)).headers.get('content-type'),
+    'image/jpeg',
+  )
+  await post(call, tech, 'tickets/' + id, {
+    technician: 2,
+    revision: 2,
+    status: 'Verifikasi',
+    cause: 'LOS',
+    resolution: 'Fixed',
+    optical: '-20',
+    port: '4',
+    material: 'Cord',
+  })
+  const row = db.one('SELECT * FROM work WHERE ticket=?', id)
+  assert.ok(row.finished >= row.started)
+  const job = await post(call, tech, 'field', {
+    area: 'Utara',
+    location: 'Pole 1',
+    category: 'Build ODP',
+    details: 'Done',
+    started: new Date(Date.now() - 60000).toISOString(),
+    finished: now(),
+  })
+  assert.equal(
+    (await call('field/' + job.id + '/verify', {}, south)).status,
+    403,
+  )
+  await post(call, north, 'field/' + job.id + '/verify', {})
+  assert.equal(
+    (await call('field/' + job.id + '/verify', {}, north)).status,
+    409,
+  )
 })

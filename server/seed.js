@@ -81,8 +81,8 @@ export async function seed(db, credentials = null) {
           plan:
             ['Home 20', 'Home 35', 'Home 50', 'Business 100'][i % 4] + ' Mbps',
           pppoe: 'demo_' + i,
-          sales: i % 3 === 0 ? 2 : null,
-          commission: i % 3 === 0 ? 25000 : 0,
+          sales: i < 92 && i % 3 === 0 ? 2 : null,
+          commission: i < 92 && i % 3 === 0 ? 25000 : 0,
           price,
           dueDay: [5, 10, 15, 20, 25][i % 5],
           state: i < 92 ? 'Aktif' : 'Pemasangan',

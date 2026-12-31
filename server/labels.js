@@ -3,6 +3,7 @@
 const labels = new Map(
   Object.entries({
     Teknisi: 'Technician',
+    Partner: 'External sales',
     Aktif: 'Active',
     Nonaktif: 'Inactive',
     Suspend: 'Suspended',

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { database, localDate, byId } from '../server/core.js'
 import {
   saveCustomer,
+  review,
   createTicket,
   updateTicket,
   observe,
@@ -156,12 +157,23 @@ test('one commission across billing periods, one payout and no double counting e
 test('sales registration waits for PSB and cannot self-award. Closing once creates invoice and technical report', (t) => {
   const db = fixture(t)
   db.run("INSERT INTO plans(name,price) VALUES ('Basic',125000)")
-  const { id, invoice } = saveCustomer(
+  const { id: application, invoice } = saveCustomer(
     db,
     { name: 'Sales', id: 2, role: 'Sales' },
     { ...base, planId: 1, commission: 5000 },
   )
   assert.equal(invoice, undefined)
+  assert.equal(db.one('SELECT count(*) n FROM tickets').n, 0)
+  const { customer: id } = review(
+    db,
+    { role: 'Admin', name: 'Admin', id: 1 },
+    application,
+    {
+      decision: 'Approved',
+      reason: 'Coverage confirmed',
+      appointment: localDate(),
+    },
+  )
   assert.equal(byId(db, 'customers', id).commission, 0)
   const ticket = db.one("SELECT * FROM tickets WHERE kind='PSB'")
   const assign = { technician: 3, status: 'Diproses', revision: 1 }
@@ -170,6 +182,12 @@ test('sales registration waits for PSB and cannot self-award. Closing once creat
     /Access denied/,
   )
   updateTicket(db, ops, ticket.id, assign)
+  db.run(
+    'INSERT INTO work(ticket,technician,started) VALUES(?,?,?)',
+    ticket.id,
+    technician.id,
+    new Date().toISOString(),
+  )
   updateTicket(db, technician, ticket.id, {
     technician: 3,
     status: 'Verifikasi',
@@ -375,4 +393,149 @@ test('system drafts use English without translating customer-entered names or pl
   manualPay(db, user.name, { invoice, ...payment })
   assert.match(getDraft('Pelanggan'), /^Payment received .*Paid · /s)
   assert.match(getDraft('Keuangan'), /^Payment confirmation /)
+})
+
+test('Rp25,000 follows each eligible service period, two overdue invoices can settle together and never pay twice', async (t) => {
+  const { allocate } = await import('../server/finance.js')
+  const { earnings, salesState } = await import('../server/sales.js')
+  const { payFee, issue } = await import('../server/billing.js')
+  const { reconcile, recorded } = await import('../server/access.js')
+  const db = fixture(t)
+  db.run(
+    "INSERT INTO users(name,email,role,hash) VALUES ('Checker','checker@example.test','Finance','x'),('Admin','admin@example.test','Admin','x')",
+  )
+  db.run("INSERT INTO plans(name,price) VALUES ('Home',120000)")
+  const sales = { name: 'Rep', id: 2, role: 'Sales' }
+  const { id: app } = saveCustomer(db, sales, { ...base, planId: 1 })
+  const { customer } = review(
+    db,
+    { name: 'Admin', role: 'Admin', id: 6 },
+    app,
+    { decision: 'Approved', reason: 'OK', appointment: localDate() },
+  )
+  db.run(
+    "UPDATE customers SET start='2023-12-31',state='Aktif' WHERE id=?",
+    customer,
+  )
+  const c = byId(db, 'customers', customer)
+  const invoice = (day) => issue(db, c, day, 'Test')
+  const first = invoice(c.start)
+  db.tx(() =>
+    allocate(db, user, {
+      ...payment,
+      invoice: first,
+      date: c.start,
+      reference: 'First',
+    }),
+  )
+  assert.equal(earnings(db)[0].amount, 75000)
+  const jan = invoice('2024-01-01'),
+    feb = invoice('2024-02-01')
+  const d = { me: sales, day: '2024-03-15' }
+  salesState(db, d)
+  assert.equal(d.held.length, 2)
+  assert.equal(d.overdue.length, 2)
+  const other = { me: { role: 'Sales', id: 999 }, day: d.day }
+  salesState(db, other)
+  assert.equal(other.overdue.length, 0)
+  const pay = {
+    ...payment,
+    date: '2024-03-15',
+    invoice: jan,
+    additional: [feb],
+    amount: 240000,
+    reference: 'JAN-FEB',
+  }
+  assert.throws(
+    () => db.tx(() => allocate(db, user, { ...pay, amount: 100 })),
+    /match/,
+  )
+  const batch = db.tx(() => allocate(db, user, pay))
+  assert.equal(batch.allocations.length, 2)
+  assert.throws(() => db.tx(() => allocate(db, user, pay)), /already posted/)
+  salesState(db, d)
+  assert.equal(d.held.length + d.overdue.length, 0)
+  const rows = earnings(db, 2).filter((f) => f.kind === 'Monthly')
+  assert.deepEqual(
+    rows.map((f) => [f.period, f.amount]),
+    [
+      ['2024-02', 25000],
+      ['2024-01', 25000],
+    ],
+  )
+  const out = () =>
+    db.tx(() =>
+      recorded(
+        db,
+        user,
+        payFee(db, user.name, rows[0].id, { ...payment, reference: 'Pay_Feb' }),
+      ),
+    )
+  assert.throws(out, /cleared/)
+  for (const row of rows)
+    db.tx(() => reconcile(db, { name: 'Checker', id: 5 }, row.receipt))
+  const { id } = out()
+  assert.equal(byId(db, 'ledger', id).amount, -25000)
+  assert.throws(out, /cleared/)
+  for (const [day, paid] of [
+    ['2024-11-01', '2025-01-03'],
+    ['2024-12-01', '2024-12-02'],
+    ['2025-01-01', '2025-01-03'],
+  ]) {
+    db.tx(() =>
+      allocate(db, user, {
+        ...payment,
+        invoice: invoice(day),
+        date: paid,
+        reference: day,
+      }),
+    )
+  }
+  assert.equal(earnings(db).find((f) => f.period === '2024-12').amount, 25000)
+  assert.equal(
+    earnings(db).find((f) => f.period === '2024-11').status,
+    'Policy review',
+  )
+  assert.ok(!earnings(db).some((f) => f.period === '2025-01'))
+})
+test('Acquisition tiers apply per seller and month including the fifth-customer adjustment', async (t) => {
+  const db = fixture(t)
+  const { issue } = await import('../server/billing.js')
+  const { earnings } = await import('../server/sales.js')
+  db.run("INSERT INTO plans(name,price) VALUES('Home',120000)")
+  for (let n = 0; n < 6; n++) {
+    const { id } = saveCustomer(
+      db,
+      { role: 'Sales', id: 2, name: 'Sales' },
+      { ...base, planId: 1, address: 'Site ' + n },
+    )
+    const { customer } = review(
+      db,
+      { role: 'Admin', id: 1, name: 'Admin' },
+      id,
+      { decision: 'Approved', reason: 'OK', appointment: localDate() },
+    )
+    db.run(
+      "UPDATE customers SET start=?,state='Aktif' WHERE id=?",
+      localDate(),
+      customer,
+    )
+    const invoice = issue(
+      db,
+      byId(db, 'customers', customer),
+      localDate(),
+      'Test',
+    )
+    manualPay(db, user.name, { ...payment, reference: 'TIER-' + n, invoice })
+    assert.equal(
+      earnings(db).reduce((v, row) => v + row.amount, 0),
+      [75000, 150000, 225000, 300000, 500000, 600000][n],
+    )
+  }
+})
+test('Technician score renormalizes at 80% and distinguishes a missing input from a legitimate zero', async () => {
+  const { score } = await import('../server/performance.js')
+  assert.equal(score([0.9, 0, 0.95, 2, null, null]).score, 100)
+  assert.equal(score([0.9, 0, 0.95, null, null, null]).score, null)
+  assert.equal(score([0, 0, 0.95, 2, 1, 1]).score, 75)
 })
