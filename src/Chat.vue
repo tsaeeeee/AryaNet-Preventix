@@ -15,6 +15,7 @@ import {
 } from '@lucide/vue'
 import { api, fmt, initials, labelFor } from './format.js'
 import { resizePhoto } from './photo.js'
+import { chatRequestId } from './chat-request.js'
 const pictures = ref({}),
   preparing = ref(false)
 async function attach(e) {
@@ -340,7 +341,7 @@ async function send() {
     const request =
       previous?.message === body && previous.photo === photo
         ? previous
-        : { message: body, photo, request: crypto.randomUUID() }
+        : { message: body, photo, request: chatRequestId() }
     pending.set(t.id, request)
     await api('chats/' + t.id, request)
     pending.delete(t.id)
