@@ -1,6 +1,7 @@
 import { health, jobRoutes } from './jobs.js'
 import { maintenance, maintenanceState } from './controls.js'
 import { bookRoutes, bookState } from './books.js'
+import { infrastructure } from './infrastructure.js'
 import { vmSeries } from './lab-metrics.js'
 import { samples, prune } from './telemetry.js'
 import { attendance } from './performance.js'
@@ -306,7 +307,10 @@ export function createApp(
       .string()
       .regex(/^20\d\d-(0[1-9]|1[0-2])$/)
       .parse(req.query.period || localDate().slice(0, 7))
-    const data = dashboard(db, req.user, period, routers)
+    // Never serialize the full port tree in general dashboard responses.
+    const data = dashboard(db, req.user, period, () =>
+      routers().map(({ ports, ...device }) => device),
+    )
     financeState(db, data)
     fieldState(db, data)
     bookState(db, data)
@@ -327,6 +331,9 @@ export function createApp(
       const out = transaction ? db.tx(call) : await call()
       res.json(out || { ok: true })
     })
+  app.get('/api/infrastructure', (req, res) =>
+    res.json(infrastructure(db, req.user, req.query, routers, demo)),
+  )
   app.get('/api/vm-metrics', (req, res) =>
     res.json(vmSeries(db, req.user, req.query.minutes, demo ? lab : null)),
   )

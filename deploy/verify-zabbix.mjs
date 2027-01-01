@@ -7,7 +7,7 @@ try {
   const reports = await inspectMapping(config)
   for (const { router, ages, problems } of reports) {
     console.log(
-      'Router #' + router,
+      'Device #' + router,
       problems.length ? problems.join(' / ') : 'Metadata OK',
       'Sample ages in seconds',
       ages,
@@ -20,7 +20,7 @@ try {
     )
 } catch {
   console.error(
-    'Check the approved HTTPS API, read token, configured router list and item permissions.',
+    'Check the approved HTTPS API, read token, device inventory and item permissions.',
   )
   process.exitCode = 1
 }

@@ -139,6 +139,8 @@ Cocokkan jumlah pelanggan, tagihan, pembayaran, komisi dan saldo kas per periode
 
 **Pembayaran.** Simulator lokal tersedia di demo. Jika ingin menguji [Snap Sandbox](https://docs.midtrans.com/docs/snap-snap-integration-guide), set `MIDTRANS_SANDBOX_KEY` di lingkungan proses `npm run demo` dengan server key merchant uji. Jangan masukkan key ke frontend. Buat tautan sandbox di detail invoice. Server mengecek status saat diminta dan setiap menit untuk pesanan terbuka. ID pesanan, IDR, nominal, status transaksi dan hasil pemeriksaan fraud divalidasi sebelum posting. Redirect browser tidak menetapkan pelunasan. Dukungan produksi, webhook, pemulihan transaksi setelah restart, dan rekonsiliasi settlement gateway belum diaktifkan.
 
+**Monitoring multi-POP.** [Panduan inventaris dan validasi UAT](OPERATIONS.md#multi-site-monitoring) mencakup server, VM, router, switch, OLT, port PON dan ONU.
+
 **Lab Zabbix.** [Panduan engine privat dan pemeriksaan item](OPERATIONS.md#private-zabbix-engine-lab) tersedia untuk uji terpisah tanpa akses router. Jalankan `bash deploy/zabbix.sh check` untuk memeriksa kapasitas. Demo 2117 tetap terisolasi.
 
 **Router.** Pada server persisten, tiga variabel opsional mengaktifkan konektor baca [Zabbix item.get](https://www.zabbix.com/documentation/current/en/manual/api/reference/item/get). Gunakan URL HTTPS ke `api_jsonrpc.php` pada `ZABBIX_URL`, token baca terbatas di `ZABBIX_TOKEN`, dan `ZABBIX_ROUTERS` berupa JSON. Contoh di bawah memakai ID ilustratif. Pilih uptime perangkat dalam detik dan **laju** RX/TX dalam bit per detik untuk antarmuka yang disepakati, bukan counter oktet kumulatif.

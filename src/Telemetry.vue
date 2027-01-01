@@ -18,7 +18,7 @@ import {
 } from '@lucide/vue'
 import { api, duration } from './format.js'
 import MetricCard from './MetricCard.vue'
-import Records from './Records.vue'
+import Infrastructure from './Infrastructure.vue'
 
 const props = defineProps({ db: Object, choice: Object, refreshKey: Number })
 const emit = defineEmits(['expired'])
@@ -47,25 +47,35 @@ const lab = ref(null),
   net = ref(null),
   service = ref(null),
   error = ref('')
-const networkBlock = ref(null),
-  serviceBlock = ref(null)
-for (const [list, id] of [
-  [devices, router],
-  [services, customer],
-]) {
-  watch(
-    list,
-    (items) => {
-      if (!items.some((r) => r.value === id.value))
-        id.value = items[0]?.value ?? null
-    },
-    { immediate: true },
-  )
+const fleet = ref(null),
+  port = ref(null)
+const serviceBlock = ref(null)
+watch(
+  services,
+  (items) => {
+    if (!items.some((r) => r.value === customer.value))
+      customer.value = items[0]?.value ?? null
+  },
+  { immediate: true },
+)
+watch(
+  devices,
+  (items) => {
+    if (!items.some((r) => r.value === router.value))
+      chooseDevice(items[0]?.value ?? null)
+  },
+  { immediate: true },
+)
+function chooseDevice(name) {
+  if (name === router.value) return
+  port.value = null
+  router.value = name
 }
-async function focusDevice(item) {
-  router.value = item.name
+async function openService(id) {
+  customer.value = id
+  source.value = props.db.demo ? 'field' : 'collector'
   await nextTick()
-  networkBlock.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  serviceBlock.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 watch(
   () => props.choice,
@@ -100,25 +110,45 @@ async function refresh() {
     props.db.demo ? api('vm-metrics?minutes=' + minutes.value) : null,
     !props.db.demo ? request('zabbix', router.value) : null,
     request(source.value, customer.value),
+    api(
+      'infrastructure?' +
+        new URLSearchParams({
+          ...(router.value ? { device: router.value } : {}),
+          ...(port.value ? { port: port.value } : {}),
+        }),
+    ),
   ])
   if (t !== token) return
   error.value = ''
   for (const [i, result] of results.entries()) {
-    const target = [lab, net, service][i]
+    const target = [lab, net, service, fleet][i]
     target.value = result.status === 'fulfilled' ? result.value : null
     if (result.status === 'rejected') {
+      if (
+        i === 3 &&
+        result.reason.code === 403 &&
+        (port.value || router.value)
+      ) {
+        if (port.value) port.value = null
+        else chooseDevice(null)
+      }
       if (result.reason.code === 401) emit('expired')
       error.value = 'Some readings are unavailable. Retrying automatically.'
     }
   }
 }
-watch([router, customer, source, minutes], ([r, c, s, m], [pr, pc, ps, pm]) => {
-  token++
-  if (r !== pr || m !== pm) net.value = null
-  if (c !== pc || s !== ps || m !== pm) service.value = null
-  if (m !== pm) lab.value = null
-  refresh()
-})
+watch(
+  [router, customer, source, minutes, port],
+  ([r, c, s, m, p], [pr, pc, ps, pm, pp]) => {
+    if ((r !== pr || p !== pp) && fleet.value)
+      fleet.value = { ...fleet.value, ports: [], onus: [] }
+    token++
+    if (r !== pr || m !== pm) net.value = null
+    if (c !== pc || s !== ps || m !== pm) service.value = null
+    if (m !== pm) lab.value = null
+    refresh()
+  },
+)
 watch(() => props.refreshKey, refresh)
 onMounted(() => {
   refresh()
@@ -201,7 +231,7 @@ const routerCards = computed(() => {
   return [
     ...core,
     ['Traffic', ArrowRightLeft, 'Mbps', traffic],
-    ['Router uptime', Timer, 'h', [['uptime', '', green, 3600]]],
+    ['Device uptime', Timer, 'h', [['uptime', '', green, 3600]]],
   ]
 })
 const serviceCards = [
@@ -228,7 +258,7 @@ const routerState = computed(() =>
   !router.value
     ? 'No assigned device'
     : props.db.demo
-      ? 'Router feed disabled in demo'
+      ? 'Demo inventory'
       : !net.value?.rows.length
         ? 'No readings'
         : net.value.now - net.value.rows.at(-1).at > 300000
@@ -294,20 +324,21 @@ const routerState = computed(() =>
         {{ time(last?.pulse) }} WIB</small
       >
     </template>
-    <div ref="networkBlock" class="section-head">
+    <Infrastructure
+      v-if="fleet?.devices.length"
+      :snapshot="fleet"
+      :selected="router"
+      :port="port"
+      :customers="db.customers"
+      @device="chooseDevice"
+      @port="port = $event"
+      @service="openService"
+    />
+    <div class="section-head" v-if="!db.demo && router">
       <h2>
-        <Router :size="18" /> Zabbix <small>{{ routerState }}</small>
+        <Router :size="18" /> {{ router }}
+        <small>Zabbix · {{ routerState }}</small>
       </h2>
-      <v-autocomplete
-        v-if="devices.length"
-        v-model="router"
-        label="Network device"
-        :items="devices"
-        variant="solo-filled"
-        flat
-        hide-details
-        density="compact"
-      />
     </div>
     <div
       class="charts"
@@ -326,12 +357,12 @@ const routerState = computed(() =>
         empty="Waiting for Zabbix samples"
       />
     </div>
-    <div v-else class="panel placeholder">
+    <div v-else-if="!fleet?.devices.length" class="panel placeholder">
       <span><ArrowRightLeft :size="16" />RX <b>—</b> TX <b>—</b></span>
-      <span><Timer :size="16" />Router uptime <b>—</b></span>
+      <span><Timer :size="16" />Device uptime <b>—</b></span>
       <small>{{
         db.demo
-          ? 'No live router connected. Demo values stay out of charts.'
+          ? 'Live device charts require a connected Zabbix source.'
           : 'No device available in your scope.'
       }}</small>
     </div>
@@ -387,10 +418,6 @@ const routerState = computed(() =>
               : 'No collector readings in this range.'
       }}</small>
     </div>
-    <details v-if="devices.length">
-      <summary>Network devices · {{ devices.length }}</summary>
-      <Records :db="db" page="Router" @open="(_, item) => focusDevice(item)" />
-    </details>
   </section>
 </template>
 <style scoped>
@@ -504,12 +531,6 @@ small {
 .placeholder svg,
 h2 svg {
   color: var(--blue);
-}
-summary {
-  font-size: 13px;
-  font-weight: 720;
-  cursor: pointer;
-  padding: 7px 0;
 }
 @media (max-width: 1180px) {
   .charts {
