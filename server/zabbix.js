@@ -35,7 +35,7 @@ export function parseConfig(env) {
 }
 
 // Restrict reads to explicit item IDs. Values are uptime seconds and rates in bits/s.
-export async function readRouters(config, send = fetch) {
+async function queryItems(config, send, metadata = false) {
   const itemids = [
     ...new Set(config.routers.flatMap((r) => [r.uptime, r.rx, r.tx])),
   ]
@@ -53,7 +53,14 @@ export async function readRouters(config, send = fetch) {
       method: 'item.get',
       params: {
         itemids,
-        output: ['itemid', 'lastvalue', 'lastclock', 'state', 'status'],
+        output: [
+          'itemid',
+          'lastvalue',
+          'lastclock',
+          'state',
+          'status',
+          ...(metadata ? ['hostid', 'units', 'value_type'] : []),
+        ],
         monitored: true,
       },
     }),
@@ -65,7 +72,49 @@ export async function readRouters(config, send = fetch) {
     'Zabbix data is unavailable',
     502,
   )
-  const index = new Map(result.result.map((i) => [String(i.itemid), i]))
+  return new Map(result.result.map((i) => [String(i.itemid), i]))
+}
+
+// Opt-in commissioning check. Never persist samples or print device identifiers.
+export async function inspectMapping(config, send = fetch, now = Date.now()) {
+  const index = await queryItems(config, send, true)
+  const values = decodeRows(config, index)
+  return config.routers.map((r, i) => {
+    const problems = []
+    const keys = ['uptime', 'rx', 'tx']
+    const items = keys.map((k) => index.get(r[k]))
+    if (new Set(keys.map((k) => r[k])).size !== 3)
+      problems.push('Duplicate item ID')
+    if (!values[i].sampled)
+      problems.push('Missing, disabled, unsupported or invalid sample')
+    if (
+      !items[0]?.hostid ||
+      items.some((item) => item?.hostid !== items[0].hostid)
+    )
+      problems.push('Cannot confirm one host for this mapping')
+    const ages = {}
+    for (const [n, key] of keys.entries()) {
+      const item = items[n]
+      if (!item) continue
+      const unit = key === 'uptime' ? ['s', 'uptime'] : ['bps', 'bit/s', 'b/s']
+      if (
+        !unit.includes(item.units) ||
+        !['0', '3'].includes(String(item.value_type))
+      )
+        problems.push(key + ': check numeric type and units')
+      const age = Math.floor(now / 1000) - Number(item.lastclock)
+      if (!Number.isSafeInteger(age) || age > 300 || age < -30)
+        problems.push(key + ': check clock or stale sample')
+      else ages[key] = age
+    }
+    return { router: i + 1, ages, problems }
+  })
+}
+
+export async function readRouters(config, send = fetch) {
+  return decodeRows(config, await queryItems(config, send))
+}
+function decodeRows(config, index) {
   return config.routers.map((r) => {
     const entries = [r.uptime, r.rx, r.tx].map((id) => index.get(id))
     const valid = entries.every(

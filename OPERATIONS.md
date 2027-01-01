@@ -98,3 +98,37 @@ Use the identity assigned to you. Record the service, task or transaction ID, ti
 - Optional ALERT_URL and ALERT_TOKEN enable a dedicated HTTPS endpoint for failure and recovery. It receives key, token and status and must acknowledge with a JSON key equal to the request key. Run node deploy/check-health.mjs independently every minute on a monitoring host with Node 24 and project dependencies. Configure HEALTH_URL and the same alert settings privately. A nonzero exit indicates a failed probe. Deduplicate on key at the receiver. Simulate a stopped staging instance and confirm delivery before relying on alerts.
 - For the optional one-way mirror, create a separate restricted Google spreadsheet with an empty PreventixCash tab. Install deploy/cash-mirror.gs in a dedicated Apps Script project. Set DOCUMENT_ID and a random TOKEN of at least 32 characters in Script Properties. Use an approved HTTPS deployment reachable by the server. Set SHEETS_URL and SHEETS_TOKEN privately in writable UAT only. Enabling it queues all existing ledger entries. Test with synthetic transactions first. Never point this at the outstanding tracker. The receiver locks writes and updates by transaction ID. Do not sort, edit or remove IDs manually.
 - Each delivery has a durable key and lease. Temporary failures retry with increasing delays. After eight unsuccessful attempts inspect the destination and its permissions, then use Admin → System health → Retry failures. The remote receiver must deduplicate retries after a lost acknowledgement. Message drafts remain disabled for external delivery. Demo 2117 never runs external delivery or the persistent backup scheduler.
+
+## Private Zabbix engine lab
+
+Run this separately from Preventix. The lab starts only PostgreSQL 16 and Zabbix Server 7.0. Its Docker bridge is internal. No host ports, dashboard, API, device routes or customer data are required. The trapper listens on the container loopback only. The isolated 2117 demo never reads this database. Never add an external route or expose a frontend on the lab database. A fresh Zabbix installation has initial application credentials that must be replaced before any wider access.
+
+From the repository on a Linux Docker Compose v2+ host as the normal deployment user, run
+
+```bash
+bash deploy/zabbix.sh check
+bash deploy/zabbix.sh up
+bash deploy/zabbix.sh status
+bash deploy/zabbix.sh stop
+```
+
+- **check** reads current host capacity. The lab policy reserves a minimum 448 MiB outside the two container limits of 320 MiB each and requires 3 GiB of free Docker storage. These are trial limits for an idle engine. They do not establish production capacity. Check existing swap pressure and workload before starting.
+- **up** pulls the two official images on first use, saves their digests and generates independent database secrets. PostgreSQL initializes a dedicated database and a non-superuser engine role. Existing state is reused. If the new start fails its health check, the script stops only these lab services. If Docker has removed a pinned image, pull that same digest from the private images.env file before retrying. A partially initialized database requires inspection before retry.
+- **status** requires two healthy services, no host bindings, the expected schema version, a restricted database role and an active node heartbeat within 30 seconds. Look for ZABBIX_ENGINE_OK. This proves engine startup only. No sample values are synthesized.
+- **stop** releases the services and keeps the named volume. The lab does not auto-start at reboot. Preserve aryanet-zabbix-lab_pgdata and the private directory ~/.local/share/aryanet-zabbix-lab together. Do not share that directory. The 0700 directory protects the files mounted for the image users. Never copy them into the repository. Check storage over time. Do not use this trial on a production workload.
+
+If startup fails, use the following read-only command locally and review errors without sharing raw logs.
+
+```bash
+sudo docker compose --env-file "$HOME/.local/share/aryanet-zabbix-lab/images.env" -p aryanet-zabbix-lab -f deploy/zabbix/compose.yaml logs --tail=60 postgres server
+```
+
+### Verify a future device mapping
+
+Before UAT, arrange a separate approved monitoring environment with private device access, changed initial application credentials, scoped host permissions and a trusted HTTPS Zabbix frontend for the JSON-RPC API. Keep Preventix as the user interface. Configure the three ZABBIX variables from README.md in a trusted server-side environment with a read-only token. Never point Preventix at PostgreSQL or port 10051. On a Node 24 checkout with project dependencies installed, run
+
+```bash
+node deploy/verify-zabbix.mjs
+```
+
+This one-shot item.get check uses only the configured IDs. It reports router positions in configuration order, observed sample ages and validation issues. It rejects missing or unsupported values, mixed hosts, reused metric IDs within a router, conflicting units, nonnumeric types, samples older than 300 seconds or clocks over 30 seconds ahead. Confirm uptime in seconds, RX/TX rates in bits per second and direction against the actual router and interface. A matching unit label cannot prove the underlying counter conversion. Compare the field timestamps before enabling UAT ingestion. No devices or Preventix records are changed by this check.
