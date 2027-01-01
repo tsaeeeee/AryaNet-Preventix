@@ -1277,3 +1277,53 @@ test('Owner can see health and figures but cannot post imports, schedule windows
   assert.ok((await read(call, owner)).profit)
   assert.equal((await call('health')).status, 200)
 })
+
+test('Infrastructure API scopes device, port and service data before serialization and revokes closed assignments', async (t) => {
+  const units = [
+    { serial: 'PRIVATE-1', customer: 'ARY-000001' },
+    { serial: 'PRIVATE-2' },
+  ]
+  const routers = () =>
+    ['North', 'South'].map((site) => ({
+      site,
+      name: site + ' OLT',
+      kind: 'OLT',
+      ports: [{ name: 'PON 1', onus: units }],
+    }))
+  const { call, login, create, db } = await setup(t, { routers })
+  await create('Owner', 'owner')
+  await create('NOCC', 'noc', { area: 'Utara', site: 'North' })
+  const owner = await login('owner'),
+    noc = await login('noc'),
+    tech = await login('Teknisi')
+  const path = 'infrastructure?device=North+OLT&port=PON+1'
+  const get = async (c) => (await call(path, null, c)).json()
+  assert.equal((await call(path, null, await login('Sales'))).status, 403)
+  assert.equal((await call(path, null, tech)).status, 403)
+  assert.equal((await get(owner)).devices.length, 2)
+  assert.equal((await get(noc)).devices.length, 1)
+  assert.equal(
+    (await call(path.replace('North', 'South'), null, noc)).status,
+    403,
+  )
+  assert.doesNotMatch(JSON.stringify(await read(call, owner)), /PRIVATE-/)
+  const fin = await login('Finance')
+  assert.equal((await call('customers', client, fin)).status, 200)
+  const customer = db.one('SELECT id FROM customers').id
+  units[0].customer = customer
+  const id = db.one("SELECT id FROM users WHERE role='Teknisi'").id
+  const reply = await call(
+    'tickets',
+    { customer, kind: 'GGN', title: 'Signal test', priority: 'Normal' },
+    noc,
+  )
+  assert.equal(reply.status, 200)
+  db.run('UPDATE tickets SET technician=? WHERE customer=?', id, customer)
+  assert.deepEqual(
+    (await get(tech)).onus.map((o) => o.serial),
+    ['PRIVATE-1'],
+  )
+  assert.equal((await get(noc)).onus.length, 2)
+  db.run('UPDATE tickets SET closed=? WHERE customer=?', now(), customer)
+  assert.equal((await call(path, null, tech)).status, 403)
+})

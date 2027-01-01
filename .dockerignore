@@ -25,4 +25,5 @@ deploy/*
 !deploy/zabbix/init.sql
 !deploy/verify-zabbix.mjs
 !deploy/zabbix/pulse.yaml
+!deploy/zabbix/inventory.example.json
 !compose.dev2117.metrics.yaml

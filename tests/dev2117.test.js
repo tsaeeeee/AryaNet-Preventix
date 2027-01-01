@@ -97,7 +97,7 @@ test('2117 seeds once, scopes all six staff and customer logins, preserves edits
         )
       if (state.me.role === 'NOCC') {
         assert.deepEqual(
-          state.routers.map((r) => r.site),
+          [...new Set(state.routers.map((r) => r.site))],
           ['North POP'],
         )
         assert.ok(state.customers.every((c) => c.area === 'Sawojajar'))

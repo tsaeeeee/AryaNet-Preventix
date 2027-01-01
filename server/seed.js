@@ -108,6 +108,7 @@ export async function seed(db, credentials = null) {
           invoice,
         )
       const offline = i % 18 === 0
+      const sampled = now()
       observe(db, {
         customer: id,
         ppp: offline ? 'Offline' : 'Online',
@@ -116,8 +117,10 @@ export async function seed(db, credentials = null) {
         temp: 39 + (i % 12),
         sessionUptime: offline ? null : i * 887,
         deviceUptime: 120000 + i * 3590,
-        sampled: now(),
-        lastInform: new Date(Date.now() - 60000 * (i % 23)).toISOString(),
+        sampled,
+        lastInform: new Date(
+          Date.parse(sampled) - 60000 * (i % 23),
+        ).toISOString(),
       })
       if (offline) {
         const ops = {
