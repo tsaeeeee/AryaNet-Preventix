@@ -12,12 +12,22 @@ services:
       STAFF_TOTP_FILE: ${STAFF_TOTP_FILE:-}
       WA_OTP_URL: ${WA_OTP_URL:-}
       WA_OTP_TOKEN: ${WA_OTP_TOKEN:-}
+      SHEETS_URL: ${SHEETS_URL:-}
+      SHEETS_TOKEN: ${SHEETS_TOKEN:-}
+      ALERT_URL: ${ALERT_URL:-}
+      ALERT_TOKEN: ${ALERT_TOKEN:-}
+      BACKUP_KEEP: ${BACKUP_KEEP:-7}
       MONITOR_TOKEN: ${MONITOR_TOKEN:-}
       ZABBIX_URL: ${ZABBIX_URL:-}
       ZABBIX_TOKEN: ${ZABBIX_TOKEN:-}
       ZABBIX_ROUTERS: ${ZABBIX_ROUTERS:-}
     volumes:
       - preventix-data:/app/data
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:8080/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
     init: true
     read_only: true
     cap_drop: [ALL]

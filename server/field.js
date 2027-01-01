@@ -189,25 +189,7 @@ export function fieldRoutes(app, post, db) {
       'Maximum four photos per job',
       409,
     )
-    const input = z
-      .string()
-      .max(750000)
-      .regex(/^data:image\/jpeg;base64,[a-zA-Z0-9+/]+=*$/)
-      .parse(b.photo)
-    let content
-    try {
-      const decoded = jpeg.decode(Buffer.from(input.split(',')[1], 'base64'), {
-        maxResolutionInMP: 1.3,
-        maxMemoryUsageInMB: 32,
-        tolerantDecoding: false,
-      })
-      content = jpeg.encode(
-        { width: decoded.width, height: decoded.height, data: decoded.data },
-        76,
-      ).data
-    } catch {
-      throw new Problem('Choose a valid JPEG photo up to 1.3 megapixels', 422)
-    }
+    const content = cleanPhoto(b.photo)
     const photo = db.run(
       'INSERT INTO evidence(job,technician,content,created) VALUES(?,?,?,?)',
       id,
@@ -266,4 +248,27 @@ export function fieldState(db, d) {
     `SELECT *,ports-used-damaged-reserved AS available FROM network_assets WHERE ${owner ? '?=1' : tech ? 'area IN (SELECT c.area FROM tickets t JOIN customers c ON c.id=t.customer WHERE t.technician=? AND t.closed IS NULL)' : 'area=?'} ORDER BY area,kind,name`,
     owner ? 1 : tech ? u.id : u.area,
   )
+}
+
+export function cleanPhoto(photo) {
+  const input = z
+    .string()
+    .max(750000)
+    .regex(/^data:image\/jpeg;base64,[a-zA-Z0-9+/]+=*$/)
+    .parse(photo)
+  let content
+  try {
+    const decoded = jpeg.decode(Buffer.from(input.split(',')[1], 'base64'), {
+      maxResolutionInMP: 1.3,
+      maxMemoryUsageInMB: 32,
+      tolerantDecoding: false,
+    })
+    content = jpeg.encode(
+      { width: decoded.width, height: decoded.height, data: decoded.data },
+      76,
+    ).data
+  } catch {
+    throw new Problem('Choose a valid JPEG photo up to 1.3 megapixels', 422)
+  }
+  return content
 }

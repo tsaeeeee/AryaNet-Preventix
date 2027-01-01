@@ -113,7 +113,11 @@ test('payment promises and carryover never count as cash. A receipt is posted on
     ).n,
     0,
   )
-  const other = saveCustomer(db, user, base)
+  const other = saveCustomer(db, user, {
+    ...base,
+    phone: '08111111113',
+    name: 'Second',
+  })
   assert.throws(
     () =>
       db.tx(() => manualPay(db, user.name, { ...p, invoice: other.invoice })),
@@ -513,7 +517,12 @@ test('Acquisition tiers apply per seller and month including the fifth-customer 
       db,
       { role: 'Admin', id: 1, name: 'Admin' },
       id,
-      { decision: 'Approved', reason: 'OK', appointment: localDate() },
+      {
+        decision: 'Approved',
+        reason: 'OK',
+        appointment: localDate(),
+        matchReason: 'Verified additional address',
+      },
     )
     db.run(
       "UPDATE customers SET start=?,state='Aktif' WHERE id=?",

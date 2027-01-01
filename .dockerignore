@@ -14,3 +14,8 @@
 
 **/*.totp.json
 **/preventix-mfa.json
+!deploy/
+deploy/*
+!deploy/check-health.mjs
+
+!deploy/cash-mirror.gs

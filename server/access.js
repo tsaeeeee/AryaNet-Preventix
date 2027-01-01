@@ -84,7 +84,7 @@ export function dashboard(db, me, period, routers) {
       )
       data.invoices = db.all(
         `SELECT i.id,i.customer,i.period,i.due,i.name,i.plan,i.price,i.issued,
- l.id AS payment,l.date AS paidOn,l.via,CASE WHEN l.id IS NOT NULL THEN 'Lunas'
+ l.id AS payment,l.date AS paidOn,l.via,CASE WHEN EXISTS(SELECT 1 FROM reversals WHERE original=l.id) THEN 'Refunded' WHEN l.id IS NOT NULL THEN 'Lunas'
  WHEN i.due<? THEN 'Terlambat' ELSE 'Outstanding' END AS status FROM invoices i
  LEFT JOIN ledger l ON l.invoice=i.id WHERE i.customer=? ORDER BY i.period DESC`,
         data.day,
@@ -124,7 +124,7 @@ export function dashboard(db, me, period, routers) {
         me.id,
       )
       data.sales = db.all(
-        `SELECT c.customer,c.amount,c.receipt,c.payout,CASE WHEN r.checker IS NOT NULL THEN l.reconciled END AS reconciled FROM commissions c JOIN ledger l ON l.id=c.receipt LEFT JOIN ledger_review r ON r.entry=l.id WHERE c.sales=?`,
+        `SELECT c.customer,c.amount,c.receipt,c.payout,CASE WHEN r.checker IS NOT NULL AND NOT EXISTS(SELECT 1 FROM reversals WHERE original=l.id) THEN l.reconciled END AS reconciled FROM commissions c JOIN ledger l ON l.id=c.receipt LEFT JOIN ledger_review r ON r.entry=l.id WHERE c.sales=?`,
         me.id,
       )
       data.plans = db.all(
@@ -219,6 +219,11 @@ export function requireCheckedReceipt(db, customer) {
     db.one('SELECT receipt FROM commissions WHERE customer=?', customer),
   )
   check(
+    !db.one('SELECT 1 FROM reversals WHERE original=?', commission.receipt),
+    'Receipt refunded',
+    409,
+  )
+  check(
     byId(db, 'ledger', commission.receipt).reconciled &&
       db.one(
         'SELECT 1 FROM ledger_review WHERE entry=? AND checker IS NOT NULL',
@@ -237,20 +242,20 @@ function financeOverview(db, data) {
   data.customers = db.all('SELECT * FROM customers ORDER BY id DESC')
   data.invoices = db.all(
     `SELECT i.*, l.id AS payment,l.date AS paidOn,l.via,co.url,co.status AS checkout,
- CASE WHEN l.id IS NOT NULL THEN 'Lunas' WHEN i.followup!='Outstanding' THEN i.followup WHEN i.due<? THEN 'Terlambat' ELSE 'Outstanding' END AS status
+ CASE WHEN EXISTS(SELECT 1 FROM reversals WHERE original=l.id) THEN 'Refunded' WHEN l.id IS NOT NULL THEN 'Lunas' WHEN i.followup!='Outstanding' THEN i.followup WHEN i.due<? THEN 'Terlambat' ELSE 'Outstanding' END AS status
  FROM invoices i LEFT JOIN ledger l ON l.invoice=i.id LEFT JOIN checkout co ON co.invoice=i.id WHERE i.period=? ORDER BY i.id DESC`,
     data.day,
     period,
   )
   data.ledger = db.all(
-    `SELECT l.*,i.customer,c.pppoe,c.area,c.name,r.maker,r.checker,u.name AS checkedBy
- FROM ledger l LEFT JOIN invoices i ON i.id=l.invoice LEFT JOIN receipt_customers c ON c.receipt=l.id
+    `SELECT l.*,i.customer,c.pppoe,coalesce(c.area,h.area) area,coalesce(c.name,h.source) name,rv.entry AS reversedBy,orig.category AS originalCategory,orig.amount AS originalAmount,r.maker,r.checker,u.name AS checkedBy
+ FROM ledger l LEFT JOIN cash_imports h ON h.entry=l.id LEFT JOIN reversals rv ON rv.original=l.id LEFT JOIN reversals rev ON rev.entry=l.id LEFT JOIN ledger orig ON orig.id=rev.original LEFT JOIN invoices i ON i.id=l.invoice LEFT JOIN receipt_customers c ON c.receipt=l.id
  LEFT JOIN ledger_review r ON r.entry=l.id LEFT JOIN users u ON u.id=r.checker
  WHERE substr(l.date,1,7)=? ORDER BY l.date DESC,l.rowid DESC`,
     period,
   )
   data.sales = db.all(
-    `SELECT c.*,CASE WHEN r.checker IS NOT NULL THEN l.reconciled END AS reconciled FROM commissions c JOIN ledger l ON l.id=c.receipt LEFT JOIN ledger_review r ON r.entry=l.id ORDER BY c.receipt DESC`,
+    `SELECT c.*,CASE WHEN r.checker IS NOT NULL AND NOT EXISTS(SELECT 1 FROM reversals WHERE original=l.id) THEN l.reconciled END AS reconciled FROM commissions c JOIN ledger l ON l.id=c.receipt LEFT JOIN ledger_review r ON r.entry=l.id ORDER BY c.receipt DESC`,
   )
   data.notices = db.all(
     "SELECT * FROM notices WHERE target IN ('Pelanggan','Keuangan') ORDER BY id DESC LIMIT 500",

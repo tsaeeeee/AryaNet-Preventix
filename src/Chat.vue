@@ -2,6 +2,7 @@
 import { computed, ref, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import {
   ArrowLeft,
+  Paperclip,
   ArrowDown,
   Check,
   Clock3,
@@ -13,6 +14,23 @@ import {
   LockKeyhole,
 } from '@lucide/vue'
 import { api, fmt, initials, labelFor } from './format.js'
+import { resizePhoto } from './photo.js'
+const pictures = ref({}),
+  preparing = ref(false)
+async function attach(e) {
+  const file = e.target.files[0],
+    id = focusId.value
+  e.target.value = ''
+  if (!file || !id) return
+  preparing.value = true
+  try {
+    pictures.value[id] = await resizePhoto(file)
+  } catch (err) {
+    if (id === focusId.value) error.value = err.message
+  } finally {
+    preparing.value = false
+  }
+}
 const props = defineProps({ db: Object, ticket: String, refreshKey: Number })
 const emit = defineEmits(['unread', 'expired'])
 const list = ref([]),
@@ -302,8 +320,17 @@ function enter(e) {
 }
 async function send() {
   const t = active.value,
-    body = draft.value.trim()
-  if (!body || sending.value || !t || t.closed || props.db.readOnly) return
+    photo = pictures.value[t?.id],
+    body = draft.value.trim() || (photo ? 'Photo' : '')
+  if (
+    preparing.value ||
+    !body ||
+    sending.value ||
+    !t ||
+    t.closed ||
+    props.db.readOnly
+  )
+    return
   const token = pageToken
   sending.value = true
   error.value = ''
@@ -311,12 +338,13 @@ async function send() {
   try {
     const previous = pending.get(t.id)
     const request =
-      previous?.message === body
+      previous?.message === body && previous.photo === photo
         ? previous
-        : { message: body, request: crypto.randomUUID() }
+        : { message: body, photo, request: crypto.randomUUID() }
     pending.set(t.id, request)
     await api('chats/' + t.id, request)
     pending.delete(t.id)
+    delete pictures.value[t.id]
     drafts.value[t.id] = ''
     if (token === pageToken) {
       away.value = false
@@ -483,6 +511,25 @@ onUnmounted(() => {
                 v-if="!m.mine && (!i || m.sender !== messages[i - 1].sender)"
                 >{{ m.sender === 'Customer' ? active.name : m.sender }}</b
               >
+              <a
+                v-if="m.photo"
+                :href="'/api/chat-photo/' + m.id"
+                target="_blank"
+                rel="noopener"
+                ><img
+                  :src="'/api/chat-photo/' + m.id"
+                  alt="Ticket evidence"
+                  loading="lazy"
+                  style="
+                    display: block;
+                    width: 180px;
+                    max-width: 100%;
+                    height: 132px;
+                    object-fit: cover;
+                    border-radius: 10px;
+                    margin: 4px 0;
+                  "
+              /></a>
               <span>{{ m.message }}</span><time
                 >{{ clock(m.created) }}
                 <Check v-if="m.mine" :size="13" aria-label="Sent"
@@ -505,6 +552,27 @@ onUnmounted(() => {
         }}
       </div>
       <form v-else class="chat-composer" @submit.prevent="send">
+        <button
+          v-if="pictures[active.id]"
+          type="button"
+          class="icon preview-photo"
+          :disabled="sending"
+          @click="delete pictures[active.id]"
+          aria-label="Remove attachment"
+        >
+          <img :src="pictures[active.id]" alt="" width="32" height="32" /><X
+            :size="14"
+          />
+        </button>
+        <label v-else class="icon" title="Attach photo"
+          ><Paperclip :size="18" /><input
+            type="file"
+            class="job-upload"
+            aria-label="Attach photo"
+            accept="image/jpeg,image/png,image/webp"
+            :disabled="sending || preparing"
+            @change="attach"
+        /></label>
         <div v-if="emojiOpen" class="emoji-tray">
           <button
             type="button"
@@ -540,7 +608,9 @@ onUnmounted(() => {
         <button
           class="chat-send"
           type="submit"
-          :disabled="!draft.trim() || sending"
+          :disabled="
+            (!draft.trim() && !pictures[active.id]) || sending || preparing
+          "
           aria-label="Send message"
         >
           <Send :size="18" />
