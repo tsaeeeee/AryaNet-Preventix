@@ -1,0 +1,99 @@
+# Independent engine lab. No published ports, frontend or device routes.
+name: aryanet-zabbix-lab
+x-common: &common
+  restart: "no"
+  networks: [engine]
+  labels:
+    id.aryanet.preventix.instance: zabbix-lab
+  logging:
+    driver: json-file
+    options:
+      max-size: "5m"
+      max-file: "2"
+  cpus: 0.35
+  mem_limit: 320m
+  memswap_limit: 320m
+  pids_limit: 128
+  security_opt: [no-new-privileges:true]
+  pull_policy: never
+
+services:
+  postgres:
+    <<: *common
+    image: ${LAB_PG_IMAGE:?Use deploy/zabbix.sh}
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/bootstrap
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C --auth-host=scram-sha-256"
+    command: [postgres, -c, shared_buffers=32MB, -c, work_mem=1MB, -c, maintenance_work_mem=24MB, -c, max_connections=80, -c, jit=off]
+    secrets: [bootstrap, engine_password]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - type: bind
+        source: ${LAB_DIR:?Missing lab directory}/init.sql
+        target: /docker-entrypoint-initdb.d/01-engine.sql
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -q -h 127.0.0.1 -U zabbix -d zabbix && psql -XAt -U postgres -d zabbix -c 'SELECT 1' | grep -qx 1"]
+      interval: 5s
+      timeout: 4s
+      start_period: 30s
+      retries: 10
+
+  server:
+    <<: *common
+    image: ${LAB_SERVER_IMAGE:?Use deploy/zabbix.sh}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    init: true
+    cap_drop: [ALL]
+    secrets: [engine_password]
+    environment:
+      DB_SERVER_HOST: postgres
+      POSTGRES_USER: zabbix
+      POSTGRES_DB: zabbix
+      POSTGRES_PASSWORD_FILE: /run/secrets/engine_password
+      ZBX_LISTENIP: 127.0.0.1
+      ZBX_ENABLEGLOBALSCRIPTS: "0"
+      ZBX_STARTPOLLERS: "1"
+      ZBX_STARTPREPROCESSORS: "2"
+      ZBX_STARTTRAPPERS: "1"
+      ZBX_STARTDBSYNCERS: "1"
+      ZBX_STARTDISCOVERERS: "0"
+      ZBX_STARTPINGERS: "0"
+      ZBX_STARTHISTORYPOLLERS: "1"
+      ZBX_STARTBROWSERPOLLERS: "0"
+      ZBX_CACHESIZE: 16M
+      ZBX_HISTORYCACHESIZE: 8M
+      ZBX_HISTORYINDEXCACHESIZE: 4M
+      ZBX_VALUECACHESIZE: 8M
+    healthcheck:
+      # Confirm a fresh active node, not just a PID or an open database.
+      test:
+        - CMD-SHELL
+        - >-
+          PGPASSWORD="$$(cat /run/secrets/engine_password)"
+          psql -XAtw -h postgres -U zabbix -d zabbix
+          -c "SELECT 1 FROM ha_node WHERE status=3 AND lastaccess BETWEEN extract(epoch FROM now())-30 AND extract(epoch FROM now())+5 AND EXISTS (SELECT 1 FROM dbversion WHERE mandatory BETWEEN 7000000 AND 7009999) LIMIT 1"
+          | grep -qx 1
+      interval: 10s
+      timeout: 5s
+      start_period: 180s
+      retries: 4
+
+networks:
+  engine:
+    internal: true
+volumes:
+  pgdata:
+    labels:
+      id.aryanet.preventix.instance: zabbix-lab
+secrets:
+  bootstrap:
+    file: ${LAB_DIR:?Missing lab directory}/bootstrap
+  engine_password:
+    file: ${LAB_DIR:?Missing lab directory}/engine_password

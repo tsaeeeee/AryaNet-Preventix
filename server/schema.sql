@@ -205,6 +205,12 @@ CREATE TABLE IF NOT EXISTS router_samples(
  slot INTEGER NOT NULL, at INTEGER NOT NULL, value REAL NOT NULL,
  PRIMARY KEY(site,name,kind,slot)
 ) STRICT;
+CREATE TABLE IF NOT EXISTS core_samples(
+ site TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('cpu','ram','swap','disk','load1','load5','load15')),
+ slot INTEGER NOT NULL, at INTEGER NOT NULL, value REAL NOT NULL,
+ PRIMARY KEY(site,name,kind,slot)
+) STRICT;
+CREATE INDEX IF NOT EXISTS core_age ON core_samples(at);
 CREATE INDEX IF NOT EXISTS router_age ON router_samples(at);
 CREATE TRIGGER IF NOT EXISTS clear_binding_samples AFTER UPDATE OF pppoe,area ON customers
 WHEN OLD.pppoe IS NOT NEW.pppoe OR OLD.area IS NOT NEW.area

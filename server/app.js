@@ -1,6 +1,7 @@
 import { health, jobRoutes } from './jobs.js'
 import { maintenance, maintenanceState } from './controls.js'
 import { bookRoutes, bookState } from './books.js'
+import { vmSeries } from './lab-metrics.js'
 import { samples, prune } from './telemetry.js'
 import { attendance } from './performance.js'
 import { fieldRoutes, fieldState } from './field.js'
@@ -119,6 +120,7 @@ export function createApp(
     readOnly = false,
     keys = null,
     routers = () => [],
+    lab = null,
   } = {},
 ) {
   if (secure && !demo && !keys)
@@ -325,6 +327,9 @@ export function createApp(
       const out = transaction ? db.tx(call) : await call()
       res.json(out || { ok: true })
     })
+  app.get('/api/vm-metrics', (req, res) =>
+    res.json(vmSeries(db, req.user, req.query.minutes, demo ? lab : null)),
+  )
   app.get('/api/telemetry', (req, res) =>
     res.json(samples(db, req.user, req.query, routers, demo)),
   )

@@ -1,3 +1,4 @@
+import { labMetrics } from './lab-metrics.js'
 import { DatabaseSync } from 'node:sqlite'
 import {
   linkSync,
@@ -72,7 +73,7 @@ export async function initializeDemo(dir, text) {
   }
 }
 
-export function openDemo(dir, direct = null) {
+export function openDemo(dir, direct = null, lab = null) {
   const path = join(dir, file)
   const probe = new DatabaseSync(path, { readOnly: true })
   try {
@@ -99,7 +100,7 @@ export function openDemo(dir, direct = null) {
       )
     }
   })
-  const options = { demo: true, routers: routerCache(true, null).rows }
+  const options = { lab, demo: true, routers: routerCache(true, null).rows }
   try {
     const app = createApp(db, { ...options, secure: false })
     const https = direct
@@ -129,17 +130,23 @@ if (import.meta.main) {
       DEV_WEB_PORT: port,
       DEV_CLIENT_IP: client,
     } = process.env
+    const lab =
+      process.env.DEV_VM_METRICS === '1'
+        ? labMetrics('/run/metrics', 'data')
+        : null
     const { db, app, https } = openDemo(
       'data',
       host !== undefined || client !== undefined
         ? { host, port, client, directory: '/run/preventix-tls' }
         : null,
+      lab,
     )
     https?.listen(8443, '0.0.0.0')
     const server = app.listen(8080, '0.0.0.0', () =>
       console.log('Synthetic demo ready'),
     )
     const stop = () => {
+      lab?.stop()
       const listeners = https ? [server, https] : [server]
       let remaining = listeners.length
       for (const listener of listeners)

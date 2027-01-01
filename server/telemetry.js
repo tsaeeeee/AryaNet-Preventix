@@ -1,3 +1,4 @@
+import { coreKeys } from './zabbix.js'
 import { z } from 'zod'
 import { check, line } from './core.js'
 import { visibleRouters } from './access.js'
@@ -6,6 +7,7 @@ const day = 86400000
 const slot = (at) => Math.floor(at / 60000)
 export function prune(db, time = Date.now()) {
   db.run('DELETE FROM service_samples WHERE at<?', time - day)
+  db.run('DELETE FROM core_samples WHERE at<?', time - day)
   db.run('DELETE FROM router_samples WHERE at<?', time - day)
 }
 export function recordService(db, m, source) {
@@ -35,7 +37,7 @@ export function recordRouters(db, rows) {
   db.tx(() => {
     const time = Date.now()
     for (const r of rows) {
-      for (const kind of ['rx', 'tx', 'uptime']) {
+      for (const kind of ['rx', 'tx', 'uptime', ...coreKeys]) {
         const at = r.clocks?.[kind]
         if (
           !Number.isFinite(at) ||
@@ -46,7 +48,7 @@ export function recordRouters(db, rows) {
         )
           continue
         db.run(
-          `INSERT INTO router_samples VALUES(?,?,?,?,?,?)
+          `INSERT INTO ${coreKeys.includes(kind) ? 'core_samples' : 'router_samples'} VALUES(?,?,?,?,?,?)
       ON CONFLICT(site,name,kind,slot) DO UPDATE SET at=excluded.at,value=excluded.value WHERE excluded.at>at`,
           r.site,
           r.name,
@@ -76,7 +78,7 @@ export function samples(db, u, query, routers, demo = false) {
       'This device is outside your assignment',
       403,
     )
-    if (!demo)
+    if (!demo) {
       response.rows = db.all(
         `SELECT kind,at,value FROM router_samples WHERE site=? AND name=? AND at BETWEEN ? AND ? ORDER BY at`,
         router.site,
@@ -84,6 +86,20 @@ export function samples(db, u, query, routers, demo = false) {
         start,
         now,
       )
+      if (router.metrics?.length) {
+        const core = db.all(
+          'SELECT kind,at,value FROM core_samples WHERE site=? AND name=? AND at BETWEEN ? AND ? ORDER BY at',
+          router.site,
+          target,
+          start,
+          now,
+        )
+        response.rows.push(
+          ...core.filter((r) => router.metrics.includes(r.kind)),
+        )
+        response.rows.sort((a, b) => a.at - b.at)
+      }
+    }
   } else {
     const c = check(
       db.one('SELECT area FROM customers WHERE id=?', target),

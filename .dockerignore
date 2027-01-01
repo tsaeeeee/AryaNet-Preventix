@@ -19,3 +19,10 @@ deploy/*
 !deploy/check-health.mjs
 
 !deploy/cash-mirror.gs
+!deploy/zabbix.sh
+!deploy/zabbix/
+!deploy/zabbix/compose.yaml
+!deploy/zabbix/init.sql
+!deploy/verify-zabbix.mjs
+!deploy/zabbix/pulse.yaml
+!compose.dev2117.metrics.yaml

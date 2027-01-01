@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 project=aryanet-preventix-2117
 state="$HOME/.local/share/$project"
 action=${1:-deploy}
-case "$action" in deploy|direct|local|status|stop) ;; *) fail "Use deploy, direct, local, status or stop." ;; esac
+case "$action" in deploy|monitor|unmonitor|direct|local|status|stop) ;; *) fail "Use deploy, monitor, unmonitor, direct, local, status or stop." ;; esac
 source deploy/direct2117.sh
 for tool in git docker curl flock ss openssl tar sha256sum; do command -v "$tool" >/dev/null || fail "Missing $tool"; done
 [[ ! -L $state ]] || fail "Unexpected state directory link"
@@ -19,6 +19,7 @@ chmod 700 "$state"
 exec 9>"$state/lock"
 flock -n 9 || fail "Another Preventix operation is in progress"
 
+unset DEV_PULSE DEV_IF_STATS
 unset DEV_TAG DEV_IMAGE DEV_APP DEV_DATA DEV_UID DEV_GID COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES
 unset DEV_BIND_IP DEV_WEB_IP DEV_WEB_PORT DEV_CLIENT_IP DEV_HTTPS_DIR
 unset DOCKER_CONTEXT DOCKER_HOST DOCKER_TLS_VERIFY DOCKER_CERT_PATH
@@ -33,6 +34,7 @@ dc() {
   shift
   local files=(-f compose.dev2117.yaml)
   if grep -q '^DEV_BIND_IP=' "$config"; then files+=(-f compose.dev2117.direct.yaml); fi
+  if grep -q '^DEV_IF_STATS=' "$config"; then files+=(-f compose.dev2117.metrics.yaml); fi
   dk compose --env-file "$config" -p "$project" "${files[@]}" "$@"
 }
 dk compose version
@@ -66,6 +68,19 @@ if [[ -n $listeners || -n $published ]]; then
 fi
 
 select_access "$@"
+stats=$(value "$active" DEV_IF_STATS)
+pulse="$HOME/.local/share/aryanet-zabbix-lab/pulse"
+if [[ $action == monitor ]]; then
+  iface=$(ip -4 route show default | awk '{for(i=1;i<NF;i++) if($i=="dev" && !seen++){print $(i+1)}}')
+  [[ $iface =~ ^[a-zA-Z0-9_.-]+$ && $iface != lo ]] || fail "No primary IPv4 interface"
+  stats=$(realpath -e "/sys/class/net/$iface/statistics")
+  [[ $stats == /sys/devices/*/net/"$iface"/statistics && -r $stats/rx_bytes && -r $stats/tx_bytes ]] || fail "Missing network counters"
+  [[ -f $pulse && -O $pulse && ! -L $pulse ]] || fail "Run bash deploy/zabbix.sh pulse first"
+  echo "Opt-in VM metrics: $iface, application disk, CPU, load, RAM, swap, uptime and lab heartbeat"
+elif [[ $action == unmonitor ]]; then
+  stats=
+fi
+if [[ $stats != "$(value "$active" DEV_IF_STATS)" ]]; then changed=yes; fi
 
 check_memory() {
   local available
@@ -80,6 +95,17 @@ verify() {
   id=$(dc "$1" ps -q preventix) || return 1
   [[ -n $id && $(dk port "$id" 8080/tcp) == 127.0.0.1:18092 ]] || return 1
   curl --noproxy '*' -fsS --max-time 5 http://127.0.0.1:18092/ | grep -q 'id="app"' || return 1
+  if grep -q '^DEV_IF_STATS=' "$1"; then
+    dc "$1" exec -T preventix node --input-type=module -e '
+      import {labMetrics} from "./server/lab-metrics.js"
+      const lab=labMetrics("/run/metrics","data")
+      const row=lab.rows()[0]
+      lab.stop()
+      if(!row?.cores || !row.ramTotal || !row.diskTotal || !row.uptime) process.exit(1)
+      import {readFileSync} from "node:fs"
+      for(const name of ["rx","tx"]) if(!/^\d+$/.test(readFileSync("/run/metrics/"+name,"utf8").trim()))process.exit(1)
+    ' || return 1
+  fi
   code=$(curl --noproxy '*' -sS -o /dev/null --max-time 5 -w '%{http_code}' http://127.0.0.1:18092/api/state) || return 1
   [[ $code == 401 ]] && verify_access "$1" "$id"
 }
@@ -148,6 +174,9 @@ printf 'DEV_UID=%s\nDEV_GID=%s\nDEV_TAG=%s\nDEV_DATA=%s\nDEV_APP=%s\nDEV_IMAGE=%
 if [[ -n $bind ]]; then
   printf 'DEV_BIND_IP=%s\nDEV_WEB_IP=%s\nDEV_WEB_PORT=%s\nDEV_CLIENT_IP=%s\nDEV_HTTPS_DIR=%s\n' \
     "$bind" "$web" "$web_port" "$client" "$tls" >> "$candidate"
+fi
+if [[ -n $stats ]]; then
+  printf 'DEV_IF_STATS=%s\nDEV_PULSE=%s\n' "$stats" "$pulse" >> "$candidate"
 fi
 dc "$candidate" config --quiet
 check_memory

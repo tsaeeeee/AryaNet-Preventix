@@ -227,9 +227,8 @@ function open(kind, item) {
   }
   if (kind === 'trend') {
     chartChoice.value = {
-      target: page.value === 'Router' ? item.name : item.customer,
+      target: item.customer,
     }
-    window.scrollTo({ top: 0, behavior: 'smooth' })
     return
   }
   if (
@@ -327,9 +326,7 @@ onMounted(() => {
       db.value &&
       !busy.value &&
       !editor.value &&
-      ['Monitor', 'Router', 'Tickets', 'Assignments', 'MyTickets'].includes(
-        page.value,
-      )
+      ['Monitor', 'Tickets', 'Assignments', 'MyTickets'].includes(page.value)
     )
       reload()
   }, 60000)
@@ -667,10 +664,9 @@ onUnmounted(() => {
           </section>
           <MapPanel v-if="page === 'Map'" :assets="db.assets" />
           <Telemetry
-            v-if="page === 'Monitor' || page === 'Router'"
+            v-if="page === 'Monitor'"
             :key="page"
             :db="db"
-            :router="page === 'Router'"
             :choice="chartChoice"
             :refresh-key="refreshKey"
             @expired="reload()"
