@@ -1,3 +1,6 @@
+import { health, jobRoutes } from './jobs.js'
+import { maintenance, maintenanceState } from './controls.js'
+import { bookRoutes, bookState } from './books.js'
 import { samples, prune } from './telemetry.js'
 import { attendance } from './performance.js'
 import { fieldRoutes, fieldState } from './field.js'
@@ -108,6 +111,8 @@ export function createApp(
     demo = false,
     key = '',
     sendOtp = null,
+    scheduled = false,
+    channels = [],
     monitorToken = '',
     secure = true,
     requireCustomerOtp = secure || demo || !!sendOtp,
@@ -128,7 +133,8 @@ export function createApp(
       },
     }),
   )
-  app.use('/api/photos', express.json({ limit: '760kb' }))
+  app.use('/api/cash-import', express.json({ limit: '512kb' }))
+  app.use(['/api/photos', '/api/chats'], express.json({ limit: '760kb' }))
   app.use('/api', express.json({ limit: '32kb' }), (req, res, next) => {
     res.set('Cache-Control', 'no-store')
     if (
@@ -137,6 +143,10 @@ export function createApp(
     )
       throw new Problem('Invalid request', 403)
     next()
+  })
+  app.get('/api/health', (_, res) => {
+    const { ok } = health(db, scheduled)
+    res.status(ok ? 200 : 503).json({ ok })
   })
   app.get('/api/auth-info', (req, res) => res.json({ staffMfa: !!keys }))
   if (readOnly)
@@ -297,6 +307,8 @@ export function createApp(
     const data = dashboard(db, req.user, period, routers)
     financeState(db, data)
     fieldState(db, data)
+    bookState(db, data)
+    maintenanceState(db, data)
     res.json({
       ...data,
       demo,
@@ -317,6 +329,9 @@ export function createApp(
     res.json(samples(db, req.user, req.query, routers, demo)),
   )
   if (!readOnly) prune(db)
+  jobRoutes(app, post, db, channels, scheduled)
+  bookRoutes(post, db)
+  maintenance(db, post)
   fieldRoutes(app, post, db)
   post('attendance', ['Finance'], (u, b) => attendance(db, u, b))
   financeRoutes(app, post, db, demo, readOnly)
@@ -507,6 +522,10 @@ export function createApp(
         audit(db, actor(req.user), 'Access denied', req.route?.path || 'API')
       return res.status(err.status).json({ error: err.message })
     }
+    if (err.message?.includes('Period is closed'))
+      return res
+        .status(409)
+        .json({ error: 'Month locked. Request a reopening first.' })
     if (err.message?.includes('UNIQUE constraint failed'))
       return res.status(409).json({
         error:

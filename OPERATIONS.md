@@ -24,7 +24,7 @@ New approved services earn Rp25,000 per paid invoice period, months 1 through 12
 
 Monthly report follows invoice periods for receivables and payment dates for cash. Operational cash uses the exact cashier or custodian name for cash entries and internal transfers. Transfers affect balances without creating new revenue. Use stable names. Check opening balances before migration. Monthly bills are fixed templates starting in the selected period. Never post a second generic salary bill for payments already entered through Payroll.
 
-An authorized Finance officer prepares a payslip for one employee ID and month. A different authorized officer approves. Print the private PDF after approval. Record the payment separately. There is no automated bank transfer. Review errors in test slips before approval. This version does not support reversal or correction workflows.
+An authorized Finance officer prepares a payslip for one employee ID and month. A different authorized officer approves. Print the private PDF after approval. Record the payment separately. There is no automated bank transfer. Review errors in test slips before approval. Use the correction controls below before recording salary payments.
 
 ## Field work and performance
 
@@ -57,4 +57,44 @@ node server/onboard.js revoke-payroll FINANCE_EMAIL
 
 Set WA_OTP_URL and WA_OTP_TOKEN only after verifying the provider adapter. The adapter must accept an authenticated HTTPS POST with JSON fields to, code and expiresIn and return 2xx only for accepted deliveries. Use an authorized authentication template and disable payload logging. The code expires in five minutes, has five attempts, and is invalidated on resend. Without an adapter UAT customer login stays closed. Demo delivery never calls the adapter.
 
-Provider integration, real OLT collection, operational reconciliation with Beatcom, salary corrections, archive retention and the independent backup process need validation before any live cutover.
+Provider integration, real OLT collection, operational reconciliation with Beatcom, paid salary adjustments, archive retention and the independent backup process need validation before any live cutover.
+
+## Daily work and escalation
+
+Use the identity assigned to you. Record the service, task or transaction ID, time in WIB, expected result and observed result in each escalation. Never include passwords, verification codes, provider keys, complete payroll or unredacted customer photos in a group message.
+
+| Account | Start here | When something goes wrong |
+|---|---|---|
+| Sales | Submit an application, follow its status and review Overdue accounts. Verify collections with Finance. | Send the application ID to Admin. Never resubmit a blocked service to force activation. |
+| External sales / Partner | Use Applications to generate a referral link. Verify the intended customer and location. | Replace a disclosed link. Refer collection questions to internal Sales. |
+| Admin | Check network capacity, schedule or reject the installation and record the reason. Use Service tickets for manual incidents. | Verify a possible match against the displayed service IDs. Enter a reason only for a genuinely separate service. Escalate unresolved identity conflicts to Finance. |
+| NOCC | Review Monitoring, assign work by area, confirm field evidence, verify completion and reply in Chat. | For a shared interruption, coordinate with the network lead before closing individual tickets. |
+| Technician | Start the assigned job, capture evidence, submit a resolution and wait for verification. Use Field reports for independent tasks. | Confirm the assignment with NOCC if the map or device history is unavailable. |
+| Customer | Sign in, open My tickets, report an issue and follow Chat. Download invoices from My invoices. | Contact support for lost phone access. Never send a verification code through Chat. |
+| Finance | Register services, record payments from invoices, review cash, and use a second Finance account for independent checks. | Freeze disputed payouts. Compare the original reference and receipt before requesting a reversal. |
+| Finance with payroll | Import attendance. Prepare and independently approve slips before recording payment. | Use Payroll → Revisions & cancellations for unpaid slips. Escalate paid corrections for a separate adjustment. |
+| Owner | Review Dashboard, Performance and System health. Use each card to open the underlying records. | Refer policy decisions and operational corrections to the responsible lead. Owner cannot approve or post entries. |
+
+**Duplicate checks.** A normalized phone and matching installation location, a duplicate PPPoE account, or the same contact and name at an empty address in one area block registration. Similar contact or site details prompt review. A match never merges or removes a customer. Public submissions remain pending until private review.
+
+**Maintenance.** In Monitoring, choose Scheduled maintenance, confirm scope (all services in your area or a specific service), enter the start and end in WIB and the reason. Measurements continue during the window. Automatic incidents and their notifications are suppressed. A new outage needs fresh corroborating samples after the window. Cancel early when work ends. Existing tickets and manual reports remain available.
+
+**Ticket evidence.** Choose the paperclip, select a JPEG, PNG or WebP up to 12 MB and review the preview. Click the preview to remove it. Send with or without text. The browser resizes the photo and the server validates and re-encodes it. Up to 12 photos are accepted per ticket. Ticket permissions and the 90-day customer cutoff apply to photos. Enable alerts only on a trusted device. Generic notifications use browser permission while a tab remains open. Background tabs may poll more slowly. Closed browsers do not receive push notifications.
+
+## Finance controls
+
+1. Open Cash flow → Import cash history. Download the template. Save as UTF-8 CSV with comma or semicolon separators. Use one record per line, YYYY-MM-DD dates, a signed integer amount in rupiah, the channel, cashier, category and a stable unique reference. NAME and AREA are optional. A/N is accepted instead of ACCOUNT HOLDER OR CASHIER. Keep INVOICE empty. Use the invoice workflow for live settlement.
+2. Preview the count, net and every row. Check the period, references and account against the source. Correct errors and reselect the file. Confirm once. Any invalid or duplicate reference aborts the entire batch. Changing a reference can defeat duplicate detection. Reconcile independently before closing.
+3. In Monthly report, expand Profit & loss. The cash-basis report groups recorded receipts and expenses, including payroll, installation, commissions and upstream costs. Check Other before exporting. Book BHP, USO and tax as actual amounts. No percentage, accrual or tax policy is assumed. A reversal offsets its original category on the approval date.
+4. For a full cash correction, the original recorder should open Cash flow → Refunds & reversals, select the entry and give a reason. Another officer verifies the evidence and approves or rejects. Approval posts a linked counter-entry once. It does not transfer money, erase the original or rebill the service. Refunded subscription fees go on hold. Do not reverse a linked bill, salary or paid commission here. Escalate those to the Finance lead.
+5. Revisions preserve earlier amounts, creator, reviewer, generated PDF where available, editor and reason. A revised slip requires fresh approval. A cancellation retires the unpaid slip for that employee and period. Verify the employee ID first.
+6. For a past month, resolve pending reversals and reconcile every entry. Request Close in Monthly report. Another Finance user approves. Locked postings, attendance, invoices, transfers and payslips cannot be changed. Reopen requires a reason and a separate decision. After correction, reconcile and close again.
+
+## UAT monitoring, recovery and delivery
+
+- A writable persistent UAT server checks jobs every minute. Admin and Owner can inspect System health. The public health probe returns only an OK flag. If it fails, check the application, storage, database and timestamps before retrying. Pause imports and billing changes until the failure is understood. Escalate downtime or a failed restore to the VM operator and Owner.
+- Automatic SQLite online backup runs on the first check of each WIB day. Default retention is seven validated snapshots under data/backups. BACKUP_KEEP accepts 1–90. Use a private directory with mode 0700. For separate storage, mount the approved directory at /app/data/backups with the container account as owner. Backups contain private data. Restrict access and use protected storage. A same-volume snapshot cannot protect against loss of the host.
+- Test restores in an isolated empty directory with the matching application version. Copy only the selected snapshot as data/preventix.sqlite. Disable external connectors. Open in preview, check integrity, foreign keys, balances, receipt counts, sample attachments and permissions. Never mix old WAL files into the restore. Record duration and discrepancies before any switchover. Keep the original data intact. Schema version 3 requires the corresponding release or a matching pre-upgrade snapshot for rollback.
+- Optional ALERT_URL and ALERT_TOKEN enable a dedicated HTTPS endpoint for failure and recovery. It receives key, token and status and must acknowledge with a JSON key equal to the request key. Run node deploy/check-health.mjs independently every minute on a monitoring host with Node 24 and project dependencies. Configure HEALTH_URL and the same alert settings privately. A nonzero exit indicates a failed probe. Deduplicate on key at the receiver. Simulate a stopped staging instance and confirm delivery before relying on alerts.
+- For the optional one-way mirror, create a separate restricted Google spreadsheet with an empty PreventixCash tab. Install deploy/cash-mirror.gs in a dedicated Apps Script project. Set DOCUMENT_ID and a random TOKEN of at least 32 characters in Script Properties. Use an approved HTTPS deployment reachable by the server. Set SHEETS_URL and SHEETS_TOKEN privately in writable UAT only. Enabling it queues all existing ledger entries. Test with synthetic transactions first. Never point this at the outstanding tracker. The receiver locks writes and updates by transaction ID. Do not sort, edit or remove IDs manually.
+- Each delivery has a durable key and lease. Temporary failures retry with increasing delays. After eight unsuccessful attempts inspect the destination and its permissions, then use Admin → System health → Retry failures. The remote receiver must deduplicate retries after a lost acknowledgement. Message drafts remain disabled for external delivery. Demo 2117 never runs external delivery or the persistent backup scheduler.

@@ -82,8 +82,19 @@ test('API enforces role boundaries, ownership, session invalidation and excludes
   const { invoice } = await (await call('customers', client, fin)).json()
   assert.ok(invoice)
   assert.equal(
-    (await call('customers', { ...client, planId, commission: 999 }, sales))
-      .status,
+    (
+      await call(
+        'customers',
+        {
+          ...client,
+          phone: '081234566671',
+          name: 'New applicant',
+          planId,
+          commission: 999,
+        },
+        sales,
+      )
+    ).status,
     200,
   )
   assert.equal((await call('customers', client, tech)).status, 403)
@@ -205,7 +216,11 @@ test('Customer has one service, own invoice history and sanitized incident statu
   const { call, login, create, db } = await setup(t)
   const finance = await login('Finance')
   const a = await post(call, finance, 'customers', { ...client, name: 'A' })
-  const b = await post(call, finance, 'customers', { ...client, name: 'B' })
+  const b = await post(call, finance, 'customers', {
+    ...client,
+    phone: '08111111112',
+    name: 'B',
+  })
   await create('Customer', 'a', { customerRef: a.id })
   await create('Customer', 'b', { customerRef: b.id })
   const ca = await login('a'),
@@ -272,7 +287,11 @@ test('NOCC area and router site, reassignment and independent PSB verification',
     state: 'Pemasangan',
     address: 'Rumah',
   })
-  const south = await post(call, f, 'customers', { ...client, area: 'Selatan' })
+  const south = await post(call, f, 'customers', {
+    ...client,
+    phone: '08111111113',
+    area: 'Selatan',
+  })
   await create('NOCC', 'n', { area: 'Utara', site: 'POP1' })
   await create('NOCC', 's', { area: 'Selatan' })
   const second = await create('Teknisi', 'two')
@@ -583,7 +602,11 @@ test('Ticket conversations and private PDFs never cross customer boundaries, clo
   const f = await login('Finance'),
     admin = await login('Admin')
   const a = await post(call, f, 'customers', client),
-    b = await post(call, f, 'customers', client)
+    b = await post(call, f, 'customers', {
+      ...client,
+      name: 'Second',
+      phone: '08111111112',
+    })
   await create('Customer', 'clientA', { customerRef: a.id })
   await create('Customer', 'clientB', { customerRef: b.id })
   const ca = await login('clientA'),
@@ -922,7 +945,11 @@ test('Owner receives cross-area operational records and documents, never mutatio
     admin = await login('Admin')
   db.run('INSERT INTO payroll_access VALUES(4)')
   const north = await post(call, f, 'customers', client)
-  const south = await post(call, f, 'customers', { ...client, area: 'South' })
+  const south = await post(call, f, 'customers', {
+    ...client,
+    phone: '08111111113',
+    area: 'South',
+  })
   for (const c of [north, south])
     await post(call, admin, 'tickets', {
       kind: 'GGN',
@@ -1151,4 +1178,102 @@ test('Demo can delegate payroll to a named Finance user and never turns demo rea
     assert.equal(result.status, 200)
     assert.deepEqual((await result.json()).rows, [])
   }
+})
+test('Payroll preserves previous approval on revision, rejects stale approvals, cancels with full history', async (t) => {
+  const { db, create, call, login } = await setup(t)
+  const second = await create('Finance', 'second')
+  db.run('INSERT INTO payroll_access VALUES(4),(?)', second)
+  const f = await login('Finance'),
+    b = await login('second')
+  const slip = {
+    employee: 'E1',
+    name: 'Test',
+    position: 'Tech',
+    base: 1000000,
+    extra: 0,
+    deduction: 0,
+    allowance: 0,
+    period: localDate().slice(0, 7),
+  }
+  const { id } = await post(call, f, 'payroll', slip)
+  const path = 'payroll/' + id
+  await post(call, b, path + '/approve', {})
+  await post(call, f, path + '/change', {
+    ...slip,
+    action: 'Revise',
+    reason: 'Adjustment',
+    extra: 50000,
+  })
+  const data = await read(call, b)
+  assert.equal(data.payroll[0].net, 1050000)
+  assert.equal(data.payroll[0].checker, null)
+  assert.equal(data.slipHistory[0].snapshot.checker, second)
+  assert.equal((await call(path + '/approve', {}, b)).status, 409)
+  await post(call, b, path + '/approve', { version: 1 })
+  await post(call, f, path + '/change', {
+    action: 'Cancel',
+    version: 1,
+    reason: 'Wrong employee',
+  })
+  assert.equal((await call(path + '/approve', { version: 2 }, b)).status, 409)
+  assert.equal((await call(path + '/pdf', null, b)).status, 409)
+  assert.equal((await read(call, f)).slipHistory.length, 2)
+})
+test('Chat evidence is scoped, validated, idempotent and private after customer cutoff', async (t) => {
+  const { db, create, call, login } = await setup(t)
+  const { default: jpeg } = await import('jpeg-js')
+  const f = await login('Finance'),
+    admin = await login('Admin')
+  const { id: customer } = await post(call, f, 'customers', client)
+  await create('Customer', 'sub', { customerRef: customer })
+  await create('NOCC', 'outside', { area: 'Elsewhere' })
+  const sub = await login('sub'),
+    other = await login('outside')
+  const { id } = await post(call, sub, 'complaints', {
+    title: 'Issue with router',
+  })
+  const url = 'chats/' + id
+  const photo =
+    'data:image/jpeg;base64,' +
+    jpeg
+      .encode({ width: 2, height: 2, data: Buffer.alloc(16, 100) })
+      .data.toString('base64')
+  const payload = { message: 'Photo', photo, request: randomUUID() }
+  const sent = await post(call, sub, url, payload)
+  assert.equal((await post(call, sub, url, payload)).id, sent.id)
+  assert.equal(
+    (await call(url, { ...payload, photo: undefined }, sub)).status,
+    409,
+  )
+  assert.equal(
+    (await call(url, { ...payload, photo: 'data:image/jpeg;base64,YWJj' }, sub))
+      .status,
+    422,
+  )
+  assert.equal(
+    (await call(url, { ...payload, photo: 'x'.repeat(750001) }, sub)).status,
+    422,
+  )
+  const path = 'chat-photo/' + sent.id
+  assert.equal((await call(path, null, sub)).status, 200)
+  assert.equal((await call(path, null, other)).status, 403)
+  assert.equal((await call(path, null, f)).status, 403)
+  assert.equal(
+    (await (await call('chats/unread', null, admin)).json()).newest,
+    sent.id,
+  )
+  db.run("UPDATE tickets SET closed='2020-01-01T01:00:00Z' WHERE id=?", id)
+  assert.equal((await call(path, null, sub)).status, 404)
+  assert.equal((await call(path, null, admin)).status, 200)
+})
+test('Owner can see health and figures but cannot post imports, schedule windows or approve', async (t) => {
+  const { create, login, call } = await setup(t)
+  await create('Owner', 'dir')
+  const owner = await login('dir')
+  for (const p of ['cash-import', 'maintenance', 'approvals', 'retry/sheets'])
+    assert.equal((await call(p, {}, owner)).status, 403)
+  assert.equal((await call('system', null, owner)).status, 200)
+  assert.equal((await call('system', null, await login('Sales'))).status, 403)
+  assert.ok((await read(call, owner)).profit)
+  assert.equal((await call('health')).status, 200)
 })

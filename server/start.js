@@ -1,3 +1,4 @@
+import { scheduler, pulse } from './jobs.js'
 import { recordRouters, prune } from './telemetry.js'
 import { delivery } from './customer-auth.js'
 import { mkdirSync } from 'node:fs'
@@ -59,8 +60,11 @@ export async function start(demo = false) {
       if (!readOnly && !demo) recordRouters(db, rows)
     },
   )
+  const jobs = !demo && !readOnly ? scheduler(db, process.env) : null
   const app = createApp(db, {
     routers: zabbix.rows,
+    scheduled: !!jobs,
+    channels: jobs?.channels || [],
     requireCustomerOtp: true,
     sendOtp: demo ? null : delivery(process.env),
     readOnly,
@@ -94,10 +98,21 @@ export async function start(demo = false) {
       }
     }
   }
-  await tick()
+  async function run() {
+    try {
+      await tick()
+      if (jobs) pulse(db, 'scheduler', true)
+    } catch (e) {
+      if (jobs) pulse(db, 'scheduler', false)
+      else throw e
+      console.error('Scheduled tasks failed')
+    }
+    jobs?.tick()
+  }
+  await run()
   const timer = setInterval(
     () =>
-      tick().catch(() =>
+      run().catch(() =>
         console.error('Billing cycle delayed. Retrying in one minute.'),
       ),
     60000,
@@ -109,7 +124,10 @@ export async function start(demo = false) {
   )
   const stop = () => {
     clearInterval(timer)
-    server.close(() => db.close())
+    server.close(async () => {
+      await jobs?.wait()
+      db.close()
+    })
   }
   process.once('SIGTERM', stop)
   process.once('SIGINT', stop)

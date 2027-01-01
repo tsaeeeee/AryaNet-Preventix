@@ -1,4 +1,5 @@
 <script setup>
+import { resizePhoto } from './photo.js'
 import { ref } from 'vue'
 import { api, fmt, duration } from './format'
 const props = defineProps({ job: Object, writable: Boolean })
@@ -15,19 +16,7 @@ async function action(file) {
       started.value = (await api('work/' + props.job.id + '/start', {})).started
       return
     }
-    if (
-      !['image/png', 'image/jpeg', 'image/webp'].includes(file.type) ||
-      file.size > 12000000
-    )
-      throw Error('Choose a JPEG, WebP or PNG up to 12 MB.')
-    const img = await createImageBitmap(file)
-    const scale = Math.min(1, 1024 / Math.max(img.width, img.height))
-    const canvas = document.createElement('canvas')
-    canvas.width = Math.max(1, Math.round(img.width * scale))
-    canvas.height = Math.max(1, Math.round(img.height * scale))
-    canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height)
-    img.close()
-    const photo = canvas.toDataURL('image/jpeg', 0.74)
+    const photo = await resizePhoto(file)
     photos.value.push((await api('photos/' + props.job.id, { photo })).photo)
   } catch (e) {
     error.value = e.message

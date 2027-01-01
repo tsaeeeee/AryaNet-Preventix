@@ -2,6 +2,9 @@
 import { computed, ref } from 'vue'
 import {
   ArrowUpRight,
+  ClipboardList,
+  RadioTower,
+  Wrench,
   ArrowDownLeft,
   Wallet,
   Users,
@@ -17,10 +20,62 @@ import { sum, rp, month, fmt, tone, labelFor, transactions } from './format'
 const props = defineProps({ db: Object })
 const emit = defineEmits(['go', 'open'])
 const selected = ref(null)
+const operations = computed(() => {
+  const d = props.db
+  if (d.me.role !== 'Owner') return []
+  const applications = d.applications.filter((a) =>
+    new Date(Date.parse(a.submitted) + 25200000)
+      .toISOString()
+      .startsWith(d.period),
+  )
+  const live = d.tickets.filter((t) => !t.closed)
+  const alerts = d.metrics.filter(
+    (m) => !m.maintenance && (m.ppp === 'Offline' || m.optic === 'LOS'),
+  )
+  return [
+    {
+      title: 'Sales applications',
+      value: applications.length,
+      text:
+        applications.filter((a) => a.decision === 'Approved').length +
+        ' approved this month',
+      icon: Users,
+      dest: 'Applications',
+    },
+    {
+      title: 'Open tickets',
+      value: live.length,
+      text: live.filter((t) => !t.technician).length + ' unassigned now',
+      icon: ClipboardList,
+      dest: 'Tickets',
+    },
+    {
+      title: 'Field work',
+      value: d.jobs.filter((j) => j.verified).length,
+      text:
+        'Verified this month · ' +
+        d.jobs.filter((j) => !j.verified).length +
+        ' pending',
+      icon: Wrench,
+      dest: 'Field',
+    },
+    {
+      title: 'Network signals',
+      value: d.demo ? 'Demo' : alerts.length,
+      text: d.demo
+        ? 'No live hardware feed'
+        : d.metrics.length
+          ? 'Last known offline / LOS · ' + d.metrics.length + ' samples'
+          : 'No measurements',
+      icon: RadioTower,
+      dest: 'Monitor',
+    },
+  ]
+})
 const stats = computed(() => {
   const { ledger, invoices, customers, period, day } = props.db
   const income = ledger.filter((l) => l.amount > 0),
-    paid = invoices.filter((i) => i.payment),
+    paid = invoices.filter((i) => i.payment && i.status !== 'Refunded'),
     unpaid = invoices.filter((i) => !i.payment)
   const ins = sum(income),
     outs = -sum(ledger.filter((l) => l.amount < 0))
@@ -107,6 +162,18 @@ const compact = (n) =>
         {{ c.title }}</span
       >
       <strong>{{ c.value }}</strong><small>{{ c.text }}</small>
+    </button>
+  </div>
+  <div v-if="operations.length" class="metrics">
+    <button v-for="c of operations" :key="c.title" @click="emit('go', c.dest)">
+      <span class="row muted"
+        ><component :is="c.icon" class="blue" :size="18" />{{ c.title }}</span
+      ><strong>{{
+        c.title === 'Network signals' && !db.metrics.length && !db.demo
+          ? '—'
+          : c.value
+      }}</strong
+      ><small>{{ c.text }}</small>
     </button>
   </div>
   <div class="overview-grid">

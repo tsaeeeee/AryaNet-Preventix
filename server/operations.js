@@ -1,3 +1,4 @@
+import { checkCustomer } from './controls.js'
 import { labelFor } from './labels.js'
 import { z } from 'zod'
 import {
@@ -112,7 +113,12 @@ export function review(db, user, id, input) {
     customer = register(
       db,
       user,
-      { ...a, commission: 0, state: 'Pemasangan' },
+      {
+        ...a,
+        matchReason: input.matchReason,
+        commission: 0,
+        state: 'Pemasangan',
+      },
       null,
       localDate(),
     ).id
@@ -208,6 +214,13 @@ function register(db, user, input, id, day) {
       'Invalid initial service status',
       422,
     )
+  if (
+    !old ||
+    ['name', 'phone', 'address', 'area', 'pppoe', 'plan'].some(
+      (k) => (old[k] || '') !== (c[k] || ''),
+    )
+  )
+    checkCustomer(db, user, c, id, input.matchReason)
   const fields = [
     c.name,
     c.phone,
@@ -489,6 +502,16 @@ export function observe(db, input, actor = 'Monitor', source = null) {
     422,
   )
   if (prev && m.sampled <= prev.sampled) return { ignored: true }
+  const scheduled = db.one(
+    `SELECT 1 FROM maintenance_windows WHERE area=? AND (customer IS NULL OR customer=?)
+  AND starts<=? AND ends>? AND (cancelled IS NULL OR cancelled>?)`,
+    c.area,
+    c.id,
+    m.sampled,
+    m.sampled,
+    m.sampled,
+  )
+  if (scheduled) m.maintenance = true
   if (source) recordService(db, m, source)
   const suspect =
     c.state === 'Aktif' &&
@@ -496,7 +519,16 @@ export function observe(db, input, actor = 'Monitor', source = null) {
     m.ppp === 'Offline' &&
     m.optic === 'LOS'
   const continuous =
-    prev?.downSince && time - Date.parse(prev.sampled) <= 360000
+    prev?.downSince &&
+    time - Date.parse(prev.sampled) <= 360000 &&
+    !db.one(
+      'SELECT 1 FROM maintenance_windows WHERE area=? AND (customer IS NULL OR customer=?) AND starts<=? AND ends>? AND (cancelled IS NULL OR (cancelled>starts AND cancelled>?))',
+      c.area,
+      c.id,
+      m.sampled,
+      prev.sampled,
+      prev.sampled,
+    )
   const since = suspect ? (continuous ? prev.downSince : m.sampled) : null
   db.run(
     'INSERT OR REPLACE INTO metrics VALUES(?,?,?,?,?,?,?,?,?,?,?)',

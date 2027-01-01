@@ -170,6 +170,7 @@ const navigation = [
     ['Admin', 'Customer', 'NOCC', 'Owner'],
     'Support',
   ],
+  ['System', 'System health', ShieldCheck, ['Admin', 'Owner'], 'System'],
   ['Log', 'Activity log', History, ['Admin'], 'System'],
 ]
 const ownerPages = new Set([
@@ -234,6 +235,7 @@ export function view(db, page) {
   })
   const active = customers.filter((c) => c.state === 'Aktif')
   switch (page) {
+    case 'System':
     case 'Chat':
       return table(['Chat'], [])
     case 'Attendance':
@@ -388,7 +390,13 @@ export function view(db, page) {
       return table(
         ['Employee', 'Position', 'Base pay', 'Net pay', 'Status'],
         list.map((p) => {
-          const status = p.entry ? 'Paid' : p.checker ? 'Approved' : 'Draft'
+          const status = p.cancelled
+            ? 'Cancelled'
+            : p.entry
+              ? 'Paid'
+              : p.checker
+                ? 'Approved'
+                : 'Draft'
           return row(
             p,
             [[p.name, p.employee], p.position, rp(p.base), rp(p.net), status],
@@ -398,8 +406,16 @@ export function view(db, page) {
           )
         }),
         [
-          ['Employees', list.length],
-          ['Net payroll', rp(sum(list, 'net'))],
+          ['Employees', list.filter((p) => !p.cancelled).length],
+          [
+            'Net payroll',
+            rp(
+              sum(
+                list.filter((p) => !p.cancelled),
+                'net',
+              ),
+            ),
+          ],
           [
             'Paid',
             rp(

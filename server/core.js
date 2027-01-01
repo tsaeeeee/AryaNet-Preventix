@@ -1,5 +1,5 @@
 import { labelFor } from './labels.js'
-import { DatabaseSync } from 'node:sqlite'
+import { DatabaseSync, backup } from 'node:sqlite'
 import { readFileSync } from 'node:fs'
 import { z } from 'zod'
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
@@ -9,7 +9,7 @@ import { promisify } from 'node:util'
 // foreign keys and password hashes. Old sessions must sign in again.
 function initialize(db, schema) {
   const version = db.prepare('PRAGMA user_version').get().user_version
-  if (version > 2) throw Error('Database schema is newer than this application')
+  if (version > 3) throw Error('Database schema is newer than this application')
   const legacy =
     version < 2 &&
     db
@@ -40,7 +40,7 @@ function initialize(db, schema) {
     db.exec(schema.slice(begin))
     if (db.prepare('PRAGMA foreign_key_check').get())
       throw Error('Inconsistent database references')
-    db.exec('PRAGMA user_version=2; COMMIT')
+    db.exec('PRAGMA user_version=3; COMMIT')
   } catch (err) {
     db.exec('ROLLBACK')
     throw err
@@ -60,6 +60,7 @@ export function database(file = ':memory:') {
     all: (sql, ...args) => db.prepare(sql).all(...args),
     one: (sql, ...args) => db.prepare(sql).get(...args),
     run: (sql, ...args) => db.prepare(sql).run(...args),
+    snapshot: (path) => backup(db, path),
     close: () => db.close(),
     tx(fn) {
       db.exec('BEGIN IMMEDIATE')

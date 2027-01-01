@@ -1,3 +1,5 @@
+import { cleanPhoto } from './field.js'
+import { pulse } from './jobs.js'
 import { z } from 'zod'
 import { actor, requireTicket } from './access.js'
 import { check, byId, now, audit } from './core.js'
@@ -54,7 +56,9 @@ function chatList(db, u, countOnly = false) {
  LEFT JOIN chat_reads r ON r.ticket=t.id AND r.uid=rUser.id`
   if (countOnly)
     return db.one(
-      `SELECT COALESCE(sum(${unread}),0) AS count ${base} WHERE ${scope}`,
+      `SELECT COALESCE(sum(${unread}),0) AS count,
+ max((SELECT MAX(n.id) FROM messages n WHERE n.ticket=t.id AND n.uid<>rUser.id AND n.id>COALESCE(r.lastMessage,0))) AS newest,
+ max(CASE WHEN t.source='Pelanggan' AND t.closed IS NULL AND r.uid IS NULL AND rUser.role<>'Customer' THEN t.rowid END) AS opening ${base} WHERE ${scope}`,
       u.id,
       ...params,
     )
@@ -83,12 +87,14 @@ export function talk(db, u, id, b) {
   check(writers.includes(u.role), 'Chat is read-only', 403)
   const t = thread(db, u, id)
   check(!t.closed, 'This ticket is closed', 409)
-  const { message, request } = z
+  const { message, request, photo } = z
     .strictObject({
       message: z.string().trim().min(1).max(1500),
       request: z.uuid().optional(),
+      photo: z.string().max(750000).optional(),
     })
     .parse(b)
+  const bytes = photo === undefined ? null : cleanPhoto(photo)
   if (request) {
     const old = db.one(
       'SELECT ticket,message FROM chat_sends WHERE uid=? AND request=?',
@@ -106,9 +112,24 @@ export function talk(db, u, id, b) {
         'Request already used',
         409,
       )
+      const stored = db.one(
+        'SELECT content FROM chat_photos WHERE message=?',
+        old.message,
+      )
+      check(
+        bytes ? stored && bytes.equals(stored.content) : !stored,
+        'Request already used',
+        409,
+      )
       return { id: old.message }
     }
   }
+  if (bytes)
+    check(
+      db.one('SELECT count(*) n FROM chat_photos WHERE ticket=?', id).n < 12,
+      'Maximum 12 photos per ticket',
+      409,
+    )
   const result = db.run(
     'INSERT INTO messages(ticket,uid,message,created) VALUES(?,?,?,?)',
     id,
@@ -116,6 +137,13 @@ export function talk(db, u, id, b) {
     message,
     now(),
   )
+  if (bytes)
+    db.run(
+      'INSERT INTO chat_photos VALUES(?,?,?)',
+      result.lastInsertRowid,
+      id,
+      bytes,
+    )
   if (request)
     db.run(
       'INSERT INTO chat_sends VALUES(?,?,?,?)',
@@ -130,15 +158,34 @@ export function talk(db, u, id, b) {
 export function chatRoutes(app, post, db, readOnly) {
   if (!readOnly) {
     db.tx(() => archive(db))
+    pulse(db, 'archive', true)
     const timer = setInterval(() => {
       try {
         db.tx(() => archive(db))
+        pulse(db, 'archive', true)
       } catch {
+        pulse(db, 'archive', false)
         console.warn('Chat archival delayed')
       }
     }, 3600000)
     timer.unref()
   }
+  app.get('/api/chat-photo/:id', (req, res) => {
+    const id = messageId.parse(req.params.id)
+    check(readers.includes(req.user.role), 'Access denied', 403)
+    const { ticket } = check(
+      db.one('SELECT ticket FROM chat_photos WHERE message=?', id),
+    )
+    const t = thread(db, req.user, ticket)
+    check(req.user.role !== 'Customer' || !expired(t), 'Photo unavailable', 404)
+    res
+      .type('jpg')
+      .send(
+        Buffer.from(
+          db.one('SELECT content FROM chat_photos WHERE message=?', id).content,
+        ),
+      )
+  })
   app.get('/api/chats', (req, res) => res.json(chatList(db, req.user)))
   app.get('/api/chats/unread', (req, res) =>
     res.json(chatList(db, req.user, true)),
@@ -180,7 +227,7 @@ export function chatRoutes(app, post, db, readOnly) {
       if (archived) audit(db, actor(u), 'Accessed archived chat', t.id)
       const newer = !previous && !!cursor
       const messages = db.all(
-        `SELECT m.id,m.uid=? AS mine,CASE WHEN u.role='Customer' THEN 'Customer' ELSE 'AryaNet support' END AS sender,m.message,m.created
+        `SELECT m.id,m.uid=? AS mine,CASE WHEN u.role='Customer' THEN 'Customer' ELSE 'AryaNet support' END AS sender,m.message,m.created,EXISTS(SELECT 1 FROM chat_photos p WHERE p.message=m.id AND p.ticket=m.ticket) AS photo
     FROM ${archived ? '(SELECT id,uid,message,created,ticket FROM message_archive UNION ALL SELECT id,uid,message,created,ticket FROM messages)' : 'messages'} m
     JOIN users u ON u.id=m.uid WHERE m.ticket=? AND m.id${newer ? '>' : '<'}? ORDER BY m.id ${newer ? 'ASC' : 'DESC'} LIMIT 51`,
         u.id,

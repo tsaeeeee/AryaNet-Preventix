@@ -9,6 +9,7 @@ import {
   next,
   localDate,
   rupiah,
+  now,
 } from './core.js'
 import { recorded, actor } from './access.js'
 import { manualPay, cashEntry } from './billing.js'
@@ -154,21 +155,79 @@ export function financeRoutes(app, post, db, demo, readOnly) {
     audit(db, actor(u), 'Moved funds between accounts', id)
     return { id }
   })
+  const slipInput = z.object({
+    employee: line.max(40),
+    name: line.max(80),
+    position: line.max(80),
+    period,
+    base: component,
+    allowance: component,
+    extra: component,
+    deduction: component,
+    note: z.string().trim().max(120).default(''),
+  })
+  function current(id, b) {
+    const row = byId(db, 'payroll', id)
+    const version = db.one(
+      'SELECT COUNT(*) n FROM slip_history WHERE slip=?',
+      id,
+    ).n
+    check(
+      (b.version ?? 0) === version &&
+        !db.one('SELECT 1 FROM void_slips WHERE slip=?', id),
+      'Slip changed or cancelled. Refresh first.',
+      409,
+    )
+    return row
+  }
+  post('payroll/:id/change', roles, (u, b, id) => {
+    payrollAccess(db, u)
+    const { pdf, ...row } = current(id, b)
+    check(!row.entry, 'Paid slips require a separate payroll adjustment', 409)
+    const reason = line.parse(b.reason)
+    const action = z.enum(['Revise', 'Cancel']).parse(b.action)
+    db.run(
+      'INSERT INTO slip_history VALUES(?,?,?,?,?,?,?,?)',
+      id,
+      (b.version ?? 0) + 1,
+      JSON.stringify(row),
+      pdf,
+      reason,
+      u.id,
+      now(),
+      action,
+    )
+    if (action === 'Cancel') {
+      db.run('UPDATE payroll SET pdf=NULL,checker=NULL WHERE id=?', id)
+      db.run('INSERT INTO void_slips VALUES(?)', id)
+    } else {
+      const p = slipInput.parse({
+        ...b,
+        employee: row.employee,
+        period: row.period,
+      })
+      const net = p.base + p.allowance + p.extra - p.deduction
+      check(net > 0, 'Check net pay', 422)
+      db.run(
+        'UPDATE payroll SET name=?,position=?,base=?,allowance=?,extra=?,deduction=?,net=?,note=?,maker=?,checker=NULL,pdf=NULL WHERE id=?',
+        p.name,
+        p.position,
+        p.base,
+        p.allowance,
+        p.extra,
+        p.deduction,
+        net,
+        p.note,
+        u.id,
+        id,
+      )
+    }
+    audit(db, actor(u), action + ' payslip', id)
+    return { id }
+  })
   post('payroll', roles, (u, b) => {
     payrollAccess(db, u)
-    const p = z
-      .object({
-        employee: line.max(40),
-        name: line.max(80),
-        position: line.max(80),
-        period,
-        base: component,
-        allowance: component,
-        extra: component,
-        deduction: component,
-        note: z.string().trim().max(120).default(''),
-      })
-      .parse(b)
+    const p = slipInput.parse(b)
     const id = next(db, 'SLIP'),
       net = p.base + p.allowance + p.extra - p.deduction
     check(net > 0, 'Check net pay', 422)
@@ -192,7 +251,7 @@ export function financeRoutes(app, post, db, demo, readOnly) {
   })
   post('payroll/:id/approve', roles, (u, b, id) => {
     payrollAccess(db, u)
-    const row = byId(db, 'payroll', id)
+    const row = current(id, b)
     check(row.maker !== u.id, 'Another payroll officer must approve', 403)
     check(!row.checker, 'Already approved', 409)
     db.run('UPDATE payroll SET checker=? WHERE id=?', u.id, id)
@@ -200,7 +259,7 @@ export function financeRoutes(app, post, db, demo, readOnly) {
   })
   post('payroll/:id/pay', roles, (u, b, id) => {
     payrollAccess(db, u)
-    const row = byId(db, 'payroll', id)
+    const row = current(id, b)
     check(row.checker && !row.entry, 'Payslip is not ready for payment', 409)
     const out = payment(db, u, b, 'Payroll ' + row.period + ' ' + id, row.net)
     db.run('UPDATE payroll SET entry=? WHERE id=?', out.id, id)
@@ -211,10 +270,14 @@ export function financeRoutes(app, post, db, demo, readOnly) {
     if (u.role !== 'Owner') payrollAccess(db, u)
     const r = byId(db, 'payroll', req.params.id)
     check(r.checker, 'Approve the payslip first', 409)
+    const version = db.one(
+      'SELECT COUNT(*) n FROM slip_history WHERE slip=?',
+      r.id,
+    ).n
     const content =
       r.pdf ||
       (await makePdf(
-        'Payslip ' + r.id,
+        'Payslip ' + r.id + ' v' + (version + 1),
         [
           ['Period', r.period],
           ['Employee ID', r.employee],
@@ -229,7 +292,13 @@ export function financeRoutes(app, post, db, demo, readOnly) {
         ],
         demo,
       ))
-    if (!r.pdf && !readOnly && u.role !== 'Owner')
+    current(r.id, { version })
+    if (
+      !r.pdf &&
+      !readOnly &&
+      u.role !== 'Owner' &&
+      !db.one('SELECT 1 FROM closed_months WHERE period=?', r.period)
+    )
       db.run(
         'UPDATE payroll SET pdf=? WHERE id=? AND pdf IS NULL',
         content,
@@ -278,7 +347,15 @@ export function financeState(db, d) {
     )
   if (owner || allowed(db, d.me))
     d.payroll = db.all(
-      'SELECT id,employee,name,position,period,base,allowance,extra,deduction,net,note,maker,checker,entry FROM payroll WHERE period=? ORDER BY employee',
+      'SELECT id,employee,name,position,period,base,allowance,extra,deduction,net,note,maker,checker,entry,EXISTS(SELECT 1 FROM void_slips WHERE slip=payroll.id) cancelled,(SELECT COUNT(*) FROM slip_history WHERE slip=payroll.id) version FROM payroll WHERE period=? ORDER BY employee',
       d.period,
     )
+
+  if (d.payroll)
+    d.slipHistory = db
+      .all(
+        'SELECT h.slip,h.version,h.created,h.editor,h.action,h.reason,h.snapshot FROM slip_history h JOIN payroll p ON p.id=h.slip WHERE p.period=? ORDER BY h.version DESC',
+        d.period,
+      )
+      .map((h) => ({ ...h, snapshot: JSON.parse(h.snapshot) }))
 }

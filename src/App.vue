@@ -26,6 +26,20 @@ import {
 } from '@lucide/vue'
 import { pages } from './views.js'
 import { api, initials, month, labelFor } from './format.js'
+import { notifyChat } from './alerts.js'
+const Workflow = defineAsyncComponent(() => import('./Workflow.vue'))
+const SystemPanel = defineAsyncComponent(() => import('./SystemPanel.vue'))
+const alerts = ref(false)
+async function toggleAlerts() {
+  const id = db.value.me.id
+  if (!alerts.value && (await Notification.requestPermission()) !== 'granted') {
+    toast.value = 'Allow notifications in your browser settings.'
+    return
+  }
+  alerts.value = !alerts.value
+  localStorage.setItem('alerts-' + id, alerts.value ? 'on' : 'off')
+}
+const supportsAlerts = !!window.Notification && window.isSecureContext
 import Overview from './Overview.vue'
 import Editor from './Editor.vue'
 import Records from './Records.vue'
@@ -128,6 +142,9 @@ async function reload(period = db.value?.period, quiet = false) {
     db.value = await api('state' + (period ? '?period=' + period : ''))
     if (previous !== db.value.me.id) {
       unread.value = 0
+      alerts.value =
+        localStorage.getItem('alerts-' + db.value.me.id) === 'on' &&
+        window.Notification?.permission === 'granted'
       checkUnread()
     }
     refreshKey.value++
@@ -267,17 +284,26 @@ async function checkUnread() {
   if (
     checking ||
     !user ||
-    document.hidden ||
     db.value.readOnly ||
     !['Admin', 'NOCC', 'Customer'].includes(user.role) ||
-    page.value === 'Chat'
+    (page.value === 'Chat' && !document.hidden)
   )
     return
   checking = true
   try {
     const r = await api('chats/unread')
-    if (user.id === db.value?.me.id && page.value !== 'Chat')
+    if (
+      user.id === db.value?.me.id &&
+      (page.value !== 'Chat' || document.hidden)
+    ) {
       unread.value = r.count
+      await notifyChat(user.id, r, (click) => {
+        if (user.id !== db.value?.me.id) return
+        if (click) go('Chat')
+        else if (!document.hidden)
+          toast.value = 'New ticket message · Open Chat'
+      })
+    }
   } catch (e) {
     if (e.code === 401 && user.id === db.value?.me.id) reload()
   } finally {
@@ -568,6 +594,13 @@ onUnmounted(() => {
                 @click="open('network')"
                 >Import snapshot</v-btn
               >
+              <button
+                class="text-link"
+                v-if="supportsAlerts && page === 'Chat' && !db.readOnly"
+                @click="toggleAlerts"
+              >
+                {{ alerts ? 'Disable alerts' : 'Enable alerts' }}
+              </button>
               <v-btn
                 v-if="page === 'Chat' && !db.readOnly"
                 color="primary"
@@ -642,8 +675,16 @@ onUnmounted(() => {
             :refresh-key="refreshKey"
             @expired="reload()"
           />
+          <Workflow
+            v-if="['Statements', 'Cash', 'Payroll', 'Monitor'].includes(page)"
+            :key="db.me.id + page + db.period"
+            :db="db"
+            :page="page"
+            @refresh="reload()"
+          />
+          <SystemPanel v-if="page === 'System'" :db="db" :key="refreshKey" />
           <Chat
-            v-if="page === 'Chat'"
+            v-else-if="page === 'Chat'"
             :key="db.me.id"
             :db="db"
             :ticket="chatTicket"

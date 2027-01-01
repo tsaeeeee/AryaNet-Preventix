@@ -134,7 +134,9 @@ const path = {
   transfer: 'transfers',
   payroll: 'payroll',
   slip:
-    !r.checker && r.maker !== db.me.id ? 'payroll/' + r.id + '/approve' : null,
+    !r.cancelled && !r.checker && r.maker !== db.me.id
+      ? 'payroll/' + r.id + '/approve'
+      : null,
   salary: 'payroll/' + r.id + '/pay',
   review: 'review/' + r.id,
   customer: edit ? 'customers/' + r.id : 'customers',
@@ -218,6 +220,7 @@ async function submit(endpoint = path[k]) {
   try {
     const payload =
       k === 'complaint' ? { title: f.value.title } : { ...f.value }
+    if (k === 'slip' || k === 'salary') payload.version = r.version
     if (k === 'ticket') delete payload.photos
     if (k === 'field') {
       for (const key of ['started', 'finished'])
@@ -324,6 +327,19 @@ async function submit(endpoint = path[k]) {
         </button>
       </header>
       <div class="body">
+        <v-text-field
+          v-if="
+            ((k === 'customer' && fin) ||
+              (k === 'review' && f.decision === 'Approved')) &&
+            (error.includes('Possible match') || f.matchReason)
+          "
+          v-model="f.matchReason"
+          label="Why is this a separate service?"
+          hint="Verify the existing service before continuing. At least 5 characters."
+          persistent-hint
+          maxlength="120"
+          required
+        />
         <template v-if="['application', 'review'].includes(k)">
           <div>
             <small>{{ r.id }} · {{ r.source }} · {{ r.rep }}</small>
@@ -685,7 +701,8 @@ async function submit(endpoint = path[k]) {
           </dl>
           <p>{{ r.note }}</p>
           <b>Net pay · {{ rp(r.net) }}</b>
-          <p v-if="!r.checker && r.maker === db.me.id">
+          <p v-if="r.cancelled">Cancelled</p>
+          <p v-else-if="!r.checker && r.maker === db.me.id">
             Awaiting another payroll officer’s approval.
           </p>
           <p v-if="r.entry">Payment · {{ r.entry }}</p>
@@ -812,6 +829,7 @@ async function submit(endpoint = path[k]) {
             <dt>Reconciliation</dt>
             <dd>{{ fmt(r.reconciled, true) }}</dd>
           </dl>
+          <p v-if="r.reversedBy" class="note">Reversed by {{ r.reversedBy }}</p>
           <p v-if="r.checkedBy" class="note">
             Reviewed by {{ r.checkedBy }} (#{{ r.checker }})
           </p>
