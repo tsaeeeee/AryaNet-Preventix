@@ -4,7 +4,7 @@ set -Eeuo pipefail
 umask 077
 fail() { echo "STOP: $*" >&2; exit 1; }
 action=${1:-check}
-case "$action" in check|up|status|stop) ;; *) fail "Use check, up, status or stop." ;; esac
+case "$action" in check|up|pulse|status|stop) ;; *) fail "Use check, up, pulse, status or stop." ;; esac
 (( EUID != 0 )) || fail "Use your regular account. Docker can use sudo."
 cd "$(dirname "$0")/zabbix"
 project=aryanet-zabbix-lab
@@ -19,7 +19,9 @@ if ! "${engine[@]}" info >/dev/null 2>&1; then
   "${engine[@]}" info >/dev/null
 fi
 dk() { "${engine[@]}" "$@"; }
-dc() { dk compose -p "$project" --env-file "$state/images.env" -f compose.yaml "$@"; }
+files=(-f compose.yaml)
+if [[ -f $state/pulse.enabled ]]; then files+=(-f pulse.yaml); fi
+dc() { dk compose -p "$project" --env-file "$state/images.env" "${files[@]}" "$@"; }
 capacity() {
   local root available free
   root=$(dk info --format '{{.DockerRootDir}}')
@@ -89,6 +91,27 @@ verify() {
   done
   dc exec -T postgres psql -XAt -v ON_ERROR_STOP=1 -U postgres -d zabbix -c "SELECT 'ZABBIX_ENGINE_OK' FROM ha_node WHERE status=3 AND lastaccess BETWEEN extract(epoch FROM now())-30 AND extract(epoch FROM now())+5 AND EXISTS (SELECT 1 FROM dbversion WHERE mandatory BETWEEN 7000000 AND 7009999) AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname='zabbix' AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole) LIMIT 1" | grep -qx ZABBIX_ENGINE_OK
 }
+if [[ $action == pulse ]]; then
+  [[ $(hostname -s) == metrotech-dev-2117 ]] || fail "Pulse export is for the 2117 lab only"
+  verify || fail "Start the healthy lab first"
+  if [[ ! -e $state/pulse.enabled ]]; then
+    [[ ! -L $state/pulse && ! -e $state/pulse || -f $state/pulse && ! -L $state/pulse && -O $state/pulse ]] || fail "Unexpected pulse path"
+    # Separate UIDs share a timestamp file inside the owner's private 0700 directory.
+    : > "$state/pulse"
+    chmod 622 "$state/pulse"
+    files+=(-f pulse.yaml)
+    dc config --quiet
+    if ! dc up -d --no-build --no-deps --wait --wait-timeout 300 server || ! verify || [[ ! -s $state/pulse ]]; then
+      files=(-f compose.yaml)
+      dc up -d --no-build --no-deps --wait --wait-timeout 300 server || fail "Check lab server status"
+      fail "Pulse failed. Original server configuration restored."
+    fi
+    touch "$state/pulse.enabled"
+  fi
+  stamp=$(cat "$state/pulse")
+  [[ $stamp =~ ^[0-9]{10}$ ]] && (( $(date +%s) - stamp < 60 )) || fail "No recent engine pulse"
+  echo "ZABBIX_PULSE_OK"
+fi
 if [[ $action == up ]]; then
   running=$(dc ps --status running -q)
   if [[ -z $running ]]; then

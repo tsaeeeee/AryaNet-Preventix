@@ -110,7 +110,6 @@ const navigation = [
     'Record sample',
     'observation',
   ],
-  ['Router', 'Network devices', Router, [...ops, 'Teknisi'], 'Operations'],
   [
     'Reports',
     'Technical reports',
@@ -187,7 +186,6 @@ const ownerPages = new Set([
   'Cash',
   'Tickets',
   'Monitor',
-  'Router',
   'Reports',
   'Field',
   'Map',

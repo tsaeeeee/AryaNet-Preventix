@@ -1,0 +1,17 @@
+# Private lab only. Share a single Unix timestamp from the successful DB check.
+services:
+  server:
+    volumes:
+      - type: bind
+        source: ${LAB_DIR:?Missing lab directory}/pulse
+        target: /var/lib/zabbix/engine-pulse
+        bind:
+          create_host_path: false
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          PGPASSWORD="$$(cat /run/secrets/engine_password)"
+          psql -XAtw -h postgres -U zabbix -d zabbix
+          -c "SELECT 1 FROM ha_node WHERE status=3 AND lastaccess BETWEEN extract(epoch FROM now())-30 AND extract(epoch FROM now())+5 AND EXISTS (SELECT 1 FROM dbversion WHERE mandatory BETWEEN 7000000 AND 7009999) LIMIT 1"
+          | grep -qx 1 && date +%s > /var/lib/zabbix/engine-pulse

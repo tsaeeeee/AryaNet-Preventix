@@ -1,133 +1,124 @@
 <script setup>
-import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
-import { Activity, RadioTower } from '@lucide/vue'
-import { api, fmt } from './format.js'
-const props = defineProps({
-  router: Boolean,
-  db: Object,
-  choice: Object,
-  refreshKey: Number,
-})
+import { computed, ref, watch, onMounted, onUnmounted, nextTick } from 'vue'
+import {
+  Server,
+  Cpu,
+  Activity,
+  MemoryStick,
+  ArrowRightLeft,
+  HardDrive,
+  Network,
+  Timer,
+  Router,
+  RadioTower,
+  Thermometer,
+  Clock,
+  Signal,
+  PlugZap,
+} from '@lucide/vue'
+import { api, duration } from './format.js'
+import MetricCard from './MetricCard.vue'
+import Records from './Records.vue'
+
+const props = defineProps({ db: Object, choice: Object, refreshKey: Number })
 const emit = defineEmits(['expired'])
-const targets = computed(() =>
-  props.router
-    ? props.db.routers.map((r) => ({
-        title: r.name + ' · ' + r.site,
-        value: r.name,
-      }))
-    : props.db.customers
-        .filter((c) => c.state === 'Aktif')
-        .map((c) => ({ title: c.name + ' · ' + c.id, value: c.id })),
+const minutes = ref(15),
+  windows = [
+    [15, '15m'],
+    [60, '1h'],
+    [360, '6h'],
+    [1440, '24h'],
+  ]
+const router = ref(null),
+  customer = ref(null),
+  source = ref(props.db.demo ? 'field' : 'collector')
+const devices = computed(() =>
+  props.db.routers.map((r) => ({
+    title: r.name + ' · ' + r.site,
+    value: r.name,
+  })),
 )
-const target = ref(null),
-  source = ref(props.router ? 'zabbix' : 'collector'),
-  minutes = ref(60)
-const windows = [
-  [15, '15m'],
-  [60, '1h'],
-  [360, '6h'],
-  [1440, '24h'],
-]
-const options = props.router
-  ? [
-      ['Traffic', 'Mbps', ['rx', 'tx'], 1e6],
-      ['Router uptime', 'h', ['uptime'], 3600],
-    ]
-  : [
-      ['Optical RX', 'dBm', ['rx'], 1],
-      ['Temperature', '°C', ['temp'], 1],
-      ['PPP session', 'h', ['sessionUptime'], 3600],
-      ['Device uptime', 'h', ['deviceUptime'], 3600],
-      ['PPP status', 'state', ['ppp'], 1],
-      ['Optical status', 'state', ['optic'], 1],
-    ]
-const labels = {
-  ppp: 'PPP',
-  optic: 'Optical signal',
-  rx: 'RX',
-  tx: 'TX',
-  temp: 'Temperature',
-  uptime: 'Uptime',
-  sessionUptime: 'PPP',
-  deviceUptime: 'Device',
-}
-const metric = ref(0),
-  data = ref(null),
-  error = ref(''),
-  cursor = ref(null)
-const unit = computed(() => options[metric.value][1])
-const categories = computed(
-  () =>
-    ({
-      ppp: ['Offline', 'Unknown', 'Online'],
-      optic: ['LOS', 'Unknown', 'Normal'],
-    })[options[metric.value][2][0]],
+const services = computed(() =>
+  props.db.customers
+    .filter((c) => c.state === 'Aktif')
+    .map((c) => ({ title: c.name + ' · ' + c.id, value: c.id })),
 )
-function reading(value) {
-  return categories.value
-    ? categories.value[value]
-    : number(value) + ' ' + unit.value
+const lab = ref(null),
+  net = ref(null),
+  service = ref(null),
+  error = ref('')
+const networkBlock = ref(null),
+  serviceBlock = ref(null)
+for (const [list, id] of [
+  [devices, router],
+  [services, customer],
+]) {
+  watch(
+    list,
+    (items) => {
+      if (!items.some((r) => r.value === id.value))
+        id.value = items[0]?.value ?? null
+    },
+    { immediate: true },
+  )
 }
-const clock = new Intl.DateTimeFormat('en-GB', {
-  timeZone: 'Asia/Jakarta',
-  hour: '2-digit',
-  minute: '2-digit',
-})
-const number = (n) =>
-  Number(n.toPrecision(4)).toLocaleString('en-GB', { maximumFractionDigits: 5 })
-let token = 0,
-  timer
-async function refresh() {
-  if (!target.value || document.hidden) return
-  const current = ++token
-  try {
-    const result = await api(
-      'telemetry?' +
-        new URLSearchParams({
-          source: source.value,
-          target: target.value,
-          minutes: minutes.value,
-        }),
-    )
-    if (current !== token) return
-    data.value = result
-    error.value = ''
-  } catch (e) {
-    if (current !== token) return
-    data.value = null
-    error.value = e.message
-    if (e.code === 401) emit('expired')
-  }
+async function focusDevice(item) {
+  router.value = item.name
+  await nextTick()
+  networkBlock.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
-watch(
-  targets,
-  (list) => {
-    if (!list.some((x) => x.value === target.value))
-      target.value = list[0]?.value ?? null
-  },
-  { immediate: true },
-)
 watch(
   () => props.choice,
-  (c) => {
-    if (c) {
-      target.value = c.target
-      if (c.field) {
-        source.value = 'field'
-        metric.value = options.findIndex((o) => o[2][0] === c.field)
-      }
-    }
+  async (c) => {
+    if (!c) return
+    customer.value = c.target
+    if (c.field) source.value = 'field'
+    await nextTick()
+    serviceBlock.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   },
   { immediate: true },
 )
-watch([target, source, minutes], () => {
-  token++
-  data.value = null
+
+let timer,
+  token = 0
+function request(kind, id) {
+  return id
+    ? api(
+        'telemetry?' +
+          new URLSearchParams({
+            source: kind,
+            target: id,
+            minutes: minutes.value,
+          }),
+      )
+    : null
+}
+async function refresh() {
+  if (document.hidden) return
+  const t = ++token
+  const results = await Promise.allSettled([
+    props.db.demo ? api('vm-metrics?minutes=' + minutes.value) : null,
+    !props.db.demo ? request('zabbix', router.value) : null,
+    request(source.value, customer.value),
+  ])
+  if (t !== token) return
   error.value = ''
-  cursor.value = null
+  for (const [i, result] of results.entries()) {
+    const target = [lab, net, service][i]
+    target.value = result.status === 'fulfilled' ? result.value : null
+    if (result.status === 'rejected') {
+      if (result.reason.code === 401) emit('expired')
+      error.value = 'Some readings are unavailable. Retrying automatically.'
+    }
+  }
+}
+watch([router, customer, source, minutes], ([r, c, s, m], [pr, pc, ps, pm]) => {
+  token++
+  if (r !== pr || m !== pm) net.value = null
+  if (c !== pc || s !== ps || m !== pm) service.value = null
+  if (m !== pm) lab.value = null
   refresh()
 })
-watch(metric, () => (cursor.value = null))
 watch(() => props.refreshKey, refresh)
 onMounted(() => {
   refresh()
@@ -139,445 +130,426 @@ onUnmounted(() => {
   clearInterval(timer)
   document.removeEventListener('visibilitychange', refresh)
 })
-const series = computed(() => {
-  const [, , kinds, scale] = options[metric.value]
-  return kinds.map((key, i) => {
-    const points = []
-    let previous = null
-    for (const row of data.value?.rows || []) {
-      if (props.router && row.kind !== key) continue
-      const value = props.router
-        ? row.value
-        : categories.value
-          ? categories.value.indexOf(row[key])
-          : row[key]
-      if (value == null || (categories.value && value < 0)) {
-        previous = null
-        continue
-      }
-      const connect =
-        !categories.value &&
-        source.value !== 'field' &&
-        previous !== null &&
-        row.at - previous <= 300000
-      points.push({
-        at: row.at,
-        value: value / scale,
-        connect,
-        ppp: row.ppp,
-        optic: row.optic,
-        maintenance: row.maintenance,
-      })
-      previous = row.at
-    }
-    return { key, points, color: i ? 'var(--accent)' : 'var(--blue)' }
-  })
-})
-const values = computed(() =>
-  series.value.flatMap((s) => s.points.map((p) => p.value)),
+const last = computed(() => lab.value?.rows.at(-1))
+const live = computed(() => last.value && lab.value.now - last.value.at < 45000)
+const pulse = computed(
+  () => last.value?.pulse && lab.value.now - last.value.pulse < 60000,
 )
-const axis = computed(() => {
-  if (categories.value) return { low: 0, range: 2 }
-  const min = Math.min(...values.value),
-    max = Math.max(...values.value)
-  const pad =
-    max === min ? Math.max(0.01, Math.abs(min) * 0.02) : (max - min) * 0.12
-  const low =
-    unit.value === 'dBm' || unit.value === '°C'
-      ? min - pad
-      : Math.max(0, min - pad)
-  return { low, range: max + pad - low }
-})
-const x = (t) =>
-  (1000 * (t - data.value.start)) / (data.value.now - data.value.start)
-const y = (v) => 180 - (180 * (v - axis.value.low)) / axis.value.range
-const lines = computed(() =>
-  series.value.map((s) => ({
-    ...s,
-    path: s.points
-      .map((p) => (p.connect ? 'L' : 'M') + x(p.at) + ' ' + y(p.value))
-      .join(' '),
-    dots: s.points.filter((p, i) => !p.connect && !s.points[i + 1]?.connect),
-    point:
-      cursor.value === null
-        ? s.points.at(-1)
-        : s.points.reduce(
-            (best, p) =>
-              !best ||
-              Math.abs(x(p.at) - cursor.value) <
-                Math.abs(x(best.at) - cursor.value)
-                ? p
-                : best,
-            null,
-          ),
-  })),
+const now = computed(
+  () => lab.value?.now || net.value?.now || service.value?.now,
 )
-const status = computed(() => {
-  if (source.value === 'field')
-    return props.db.demo ? 'Demo field log' : 'Field log'
-  const latest = series.value.map((s) => s.points.at(-1)?.at)
-  if (!latest.some(Boolean)) return 'No readings'
-  if (latest.some((at) => !at)) return 'Partial data'
-  return latest.some((at) => data.value.now - at > 300000) ? 'Stale' : 'Current'
+const time = (t) =>
+  t
+    ? new Date(t).toLocaleTimeString('en-GB', { timeZone: 'Asia/Jakarta' })
+    : '—'
+const blue = 'var(--blue)',
+  green = 'var(--pos)',
+  orange = 'var(--accent)',
+  purple = 'var(--violet)'
+const traffic = [
+  ['rx', 'RX', blue, 1e6],
+  ['tx', 'TX', orange, 1e6],
+]
+const gib = 1024 ** 3
+const hostCards = computed(() => [
+  ['CPU usage', Cpu, '%', [['cpu', '', blue]], 100],
+  [
+    'Load average',
+    Activity,
+    '',
+    [
+      ['load1', '1m', purple],
+      ['load5', '5m', blue],
+      ['load15', '15m', orange],
+    ],
+  ],
+  [
+    'Memory',
+    MemoryStick,
+    'GiB',
+    [['ram', '', green, gib]],
+    last.value?.ramTotal / gib,
+  ],
+  [
+    'Swap',
+    ArrowRightLeft,
+    'MiB',
+    [['swap', '', purple, 1024 ** 2]],
+    last.value?.swapTotal / 1024 ** 2,
+  ],
+  [
+    'Disk usage',
+    HardDrive,
+    'GiB',
+    [['disk', '', orange, gib]],
+    last.value?.diskTotal / gib,
+  ],
+  ['Network traffic', Network, 'Mbps', traffic],
+])
+const routerCards = computed(() => {
+  const keys =
+    props.db.routers.find((r) => r.name === router.value)?.metrics || []
+  const core = hostCards.value
+    .slice(0, 5)
+    .map(([name, icon, unit, series]) => {
+      const items = series
+        .filter(([k]) => keys.includes(k))
+        .map(([k, name, color]) => [k, name, color])
+      return [name, icon, unit ? '%' : '', items, unit ? 100 : undefined]
+    })
+    .filter((c) => c[3].length)
+  return [
+    ...core,
+    ['Traffic', ArrowRightLeft, 'Mbps', traffic],
+    ['Router uptime', Timer, 'h', [['uptime', '', green, 3600]]],
+  ]
 })
-function inspect(e) {
-  const bounds = e.currentTarget.getBoundingClientRect()
-  cursor.value = Math.min(
-    1000,
-    Math.max(0, (1000 * (e.clientX - bounds.left)) / bounds.width),
-  )
-}
-function step(n) {
-  const times = [
-    ...new Set(series.value.flatMap((s) => s.points.map((p) => x(p.at)))),
-  ].sort((a, b) => a - b)
-  const t = cursor.value ?? 1000
-  cursor.value =
-    n > 0
-      ? (times.find((x) => x > t) ?? times.at(-1))
-      : (times.findLast((x) => x < t) ?? times[0])
-}
+const serviceCards = [
+  ['Optical RX', Signal, 'dBm', [['rx', '', blue]]],
+  ['Temperature', Thermometer, '°C', [['temp', '', orange]]],
+  ['PPP session', Clock, 'h', [['sessionUptime', '', purple, 3600]]],
+  ['Device uptime', Timer, 'h', [['deviceUptime', '', green, 3600]]],
+  [
+    'PPP status',
+    Network,
+    '',
+    [['ppp', '', blue]],
+    ['Offline', 'Unknown', 'Online'],
+  ],
+  [
+    'Optical status',
+    PlugZap,
+    '',
+    [['optic', '', green]],
+    ['LOS', 'Unknown', 'Normal'],
+  ],
+]
+const routerState = computed(() =>
+  !router.value
+    ? 'No assigned device'
+    : props.db.demo
+      ? 'Router feed disabled in demo'
+      : !net.value?.rows.length
+        ? 'No readings'
+        : net.value.now - net.value.rows.at(-1).at > 300000
+          ? 'Stale'
+          : 'Receiving samples',
+)
 </script>
 <template>
-  <section class="panel telemetry">
-    <div class="tele-top">
-      <h2>
-        <Activity :size="19" />
-        {{ router ? 'Zabbix history' : 'Service history' }}
-      </h2>
-      <div class="switcher" v-if="!router">
-        <button
-          v-for="[id, name] of [
-            ['collector', 'Collector'],
-            ['field', 'Field log'],
-          ]"
-          :key="id"
-          :aria-pressed="source === id"
-          @click="source = id"
-        >
-          {{ name }}
-        </button>
+  <section class="telemetry">
+    <div class="panel scope">
+      <div class="ident">
+        <div class="server-icon"><Server :size="21" /></div>
+        <div>
+          <h2>
+            {{ lab?.enabled ? 'Metrotech Dev 2117' : 'Network overview' }}
+          </h2>
+          <div class="facts" v-if="lab?.enabled">
+            <strong :class="live ? 'green' : 'gold'">{{
+              live ? 'VM reporting' : 'Waiting for VM'
+            }}</strong>
+            <span v-if="last?.cores">{{ last.cores }} vCPU</span>
+            <span>Up {{ duration(last?.uptime) }}</span>
+            <strong :class="pulse ? 'green' : 'gold'">{{
+              pulse ? 'Zabbix engine active' : 'Zabbix heartbeat missing'
+            }}</strong>
+          </div>
+          <div class="facts" v-else>
+            {{ devices.length }} network devices · {{ services.length }} active
+            services
+          </div>
+        </div>
       </div>
-      <div class="switcher">
-        <button
-          v-for="[n, title] of windows"
-          :key="n"
-          :aria-pressed="minutes === n"
-          @click="minutes = n"
-        >
-          {{ title }}
-        </button>
+      <div class="timegroup">
+        <small>{{ time(now) }} WIB · Auto 15s</small>
+        <div class="switcher">
+          <button
+            v-for="[m, title] of windows"
+            :key="m"
+            :aria-pressed="minutes === m"
+            @click="minutes = m"
+          >
+            {{ title }}
+          </button>
+        </div>
       </div>
     </div>
-    <div v-if="targets.length" class="choices">
+    <p v-if="error" class="red" role="alert">{{ error }}</p>
+    <template v-if="lab?.enabled">
+      <div class="charts">
+        <MetricCard
+          v-for="[title, icon, unit, series, ceiling] of hostCards"
+          :key="title"
+          v-bind="{ title, icon, unit, series, ceiling }"
+          :rows="lab.rows"
+          :now="lab.now"
+          :start="lab.start"
+          :gap="lab.bucket * 2.5"
+          empty="Waiting for the next VM sample"
+        />
+      </div>
+      <small class="caption"
+        >Linux VM counters · Application disk · Primary interface · Zabbix check
+        {{ time(last?.pulse) }} WIB</small
+      >
+    </template>
+    <div ref="networkBlock" class="section-head">
+      <h2>
+        <Router :size="18" /> Zabbix <small>{{ routerState }}</small>
+      </h2>
       <v-autocomplete
-        v-model="target"
-        :label="router ? 'Network device' : 'Service'"
-        :items="targets"
+        v-if="devices.length"
+        v-model="router"
+        label="Network device"
+        :items="devices"
         variant="solo-filled"
         flat
         hide-details
         density="compact"
       />
-      <select aria-label="Chart metric" v-model="metric">
-        <option v-for="(v, i) of options" :key="i" :value="i">
-          {{ v[0] }}{{ v[1] === 'state' ? '' : ' (' + v[1] + ')' }}
-        </option>
-      </select>
     </div>
-    <template v-if="values.length">
-      <div class="legends">
-        <div v-for="s of lines" :key="s.key">
-          <b :style="{ color: s.color }"
-            >{{ labels[s.key] }} ·
-            {{ s.point ? reading(s.point.value) : 'No readings' }}</b
-          >
-          <small v-if="s.point"
-            >{{ fmt(s.point.at, true) }} WIB
-            {{ s.point.ppp && s.key !== 'ppp' ? ' · ' + s.point.ppp : ''
-            }}{{
-              s.point.optic && s.key !== 'optic' ? ' · ' + s.point.optic : ''
-            }}{{ s.point.maintenance ? ' · Maintenance' : '' }}</small
-          >
-        </div>
-        <span class="fresh" :class="{ good: status === 'Current' }">{{
-          status
-        }}</span>
-      </div>
-      <div
-        class="sample-plot"
-        tabindex="0"
-        role="group"
-        aria-label="Inspect samples with the left and right arrow keys"
-        @pointermove="inspect"
-        @pointerdown="inspect"
-        @pointerleave="cursor = null"
-        @keydown.left.prevent="step(-1)"
-        @keydown.right.prevent="step(1)"
-        @blur="cursor = null"
-      >
-        <span
-          v-for="i in categories ? 3 : 5"
-          :key="i"
-          class="sample-grid"
-          :style="{ top: (i - 1) * (categories ? 50 : 25) + '%' }"
-          ><small>{{
-            categories
-              ? categories[3 - i]
-              : number(axis.low + (axis.range * (5 - i)) / 4)
-          }}</small></span
-        >
-        <svg
-          viewBox="0 0 1000 180"
-          preserveAspectRatio="none"
-          aria-hidden="true"
-        >
-          <g
-            v-for="s of lines"
-            :key="s.key"
-            :stroke="s.color"
-            stroke-linecap="round"
-          >
-            <path
-              :d="s.path"
-              fill="none"
-              stroke-width="2.25"
-              vector-effect="non-scaling-stroke"
-            />
-            <path
-              v-if="s.dots.length"
-              :d="
-                s.dots
-                  .map((p) => 'M' + x(p.at) + ' ' + y(p.value) + 'h0.01')
-                  .join(' ')
-              "
-              stroke-width="6"
-              vector-effect="non-scaling-stroke"
-            />
-          </g>
-        </svg>
-        <template v-for="s of lines" :key="s.key"
-          ><span
-            class="pin"
-            v-if="s.point"
-            :style="{
-              left: x(s.point.at) / 10 + '%',
-              top: y(s.point.value) / 1.8 + '%',
-              background: s.color,
-            }"
-          ></span
-        ></template>
-      </div>
-      <div class="time-axis">
-        <small v-for="i in 5" :key="i">{{
-          clock.format(data.start + ((i - 1) * (data.now - data.start)) / 4)
-        }}</small>
-      </div>
-      <p>
-        {{
-          source === 'field'
-            ? 'Individual field observations'
-            : categories
-              ? 'Recorded states only'
-              : 'Readings more than five minutes apart are shown separately'
-        }}
-        · WIB · Refreshes every 15s
-      </p>
-    </template>
-    <div v-else class="no-points">
-      <RadioTower :size="23" />
-      <b>{{
-        error ||
-        (!targets.length
-          ? 'No devices or services in scope'
-          : !target
-            ? 'Select a target'
-            : !data
-              ? 'Loading readings…'
-              : db.demo && source !== 'field'
-                ? 'Hardware feed disabled in demo'
-                : 'No readings in this period')
-      }}</b>
-      <span v-if="!error && target && data">{{
-        db.demo && source !== 'field'
-          ? router
-            ? 'Only connected Zabbix items appear here.'
-            : 'Select Field log to inspect manually recorded samples.'
-          : 'Try a different metric or time range.'
-      }}</span>
+    <div
+      class="charts"
+      :class="{ pair: routerCards.length === 2 }"
+      v-if="!db.demo && router"
+    >
+      <MetricCard
+        v-for="[title, icon, unit, series, ceiling] of routerCards"
+        :key="title"
+        v-bind="{ title, icon, unit, series }"
+        :ceiling="ceiling"
+        :rows="net?.rows || []"
+        :start="net?.start"
+        :now="net?.now"
+        :gap="300000"
+        empty="Waiting for Zabbix samples"
+      />
     </div>
+    <div v-else class="panel placeholder">
+      <span><ArrowRightLeft :size="16" />RX <b>—</b> TX <b>—</b></span>
+      <span><Timer :size="16" />Router uptime <b>—</b></span>
+      <small>{{
+        db.demo
+          ? 'No live router connected. Demo values stay out of charts.'
+          : 'No device available in your scope.'
+      }}</small>
+    </div>
+    <div ref="serviceBlock" class="section-head">
+      <h2>
+        <RadioTower :size="18" /> Service history
+        <small v-if="source === 'field' && db.demo">Demo field log</small>
+      </h2>
+      <div class="switcher">
+        <button
+          v-for="[key, label] of [
+            ['collector', 'Collector'],
+            ['field', 'Field log'],
+          ]"
+          :key="key"
+          :aria-pressed="source === key"
+          @click="source = key"
+        >
+          {{ label }}
+        </button>
+      </div>
+      <v-autocomplete
+        v-if="services.length"
+        v-model="customer"
+        label="Service"
+        :items="services"
+        variant="solo-filled"
+        flat
+        hide-details
+        density="compact"
+      />
+    </div>
+    <div class="charts" v-if="service?.rows.length">
+      <MetricCard
+        v-for="[title, icon, unit, series, states] of serviceCards"
+        :key="title"
+        v-bind="{ title, icon, unit, series, states }"
+        :rows="service.rows"
+        :start="service.start"
+        :now="service.now"
+        :gap="300000"
+        :field="source === 'field'"
+      />
+    </div>
+    <div v-else class="panel placeholder">
+      <small>{{
+        !customer
+          ? 'No assigned active service.'
+          : db.demo && source === 'collector'
+            ? 'Hardware feed disabled in demo'
+            : source === 'field'
+              ? 'No field readings for this service and time range.'
+              : 'No collector readings in this range.'
+      }}</small>
+    </div>
+    <details v-if="devices.length">
+      <summary>Network devices · {{ devices.length }}</summary>
+      <Records :db="db" page="Router" @open="(_, item) => focusDevice(item)" />
+    </details>
   </section>
 </template>
 <style scoped>
 .telemetry {
-  padding: 20px 22px;
+  --violet: #7d54ce;
   display: grid;
-  gap: 16px;
   grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
 }
-.tele-top,
-.tele-top h2,
-.legends,
-.choices,
-.time-axis,
+.night .telemetry {
+  --violet: #b399ff;
+}
+.charts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.charts.pair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.scope,
+.ident,
+.section-head,
+.timegroup,
+.placeholder,
+.facts,
+.placeholder span,
+h2,
 .switcher {
   display: flex;
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
 }
-.tele-top h2 {
-  margin-right: auto;
-  font-size: 16px;
-  letter-spacing: -0.4px;
+.scope,
+.placeholder {
+  padding: 14px 17px;
+  justify-content: space-between;
 }
-.tele-top h2 svg {
-  color: var(--accent);
+.ident {
+  flex-wrap: nowrap;
+}
+.server-icon {
+  background: var(--soft);
+  color: var(--blue);
+  padding: 11px;
+  border-radius: 12px;
+}
+h2 {
+  font-size: 15px;
+  font-weight: 750;
+  letter-spacing: -0.3px;
+  margin-right: auto;
+}
+.facts,
+small {
+  font-size: 11px;
+  color: var(--dim);
+  font-weight: 550;
+  letter-spacing: 0;
+}
+.facts {
+  margin-top: 3px;
+  gap: 3px 12px;
+}
+.facts strong::before {
+  display: inline-block;
+  content: '';
+  background: currentColor;
+  height: 7px;
+  width: 7px;
+  border-radius: 50%;
+  margin-right: 5px;
+}
+.caption {
+  text-align: right;
+  margin-top: -5px;
+}
+.section-head {
+  margin-top: 4px;
+  scroll-margin-top: 12px;
+}
+.section-head .v-input {
+  max-width: 340px;
+  min-width: 0;
+  flex: 1 1 250px;
+  font-size: 12px;
 }
 .switcher {
-  background: var(--soft);
-  gap: 2px;
-  padding: 4px;
+  background: var(--control);
   border-radius: 10px;
+  padding: 4px;
+  gap: 1px;
 }
 .switcher button {
-  font-weight: 650;
+  padding: 6px 10px;
   color: var(--dim);
+  font-weight: 700;
   font-size: 12px;
-  padding: 6px 11px;
   border-radius: 7px;
 }
 .switcher button[aria-pressed='true'] {
   color: var(--blue);
   background: var(--paper);
-  box-shadow: 0 2px 7px #0c284016;
+  box-shadow: 0 2px 5px #1320420c;
 }
-.choices > .v-input {
-  flex: 1 1 220px;
-  min-width: 0;
-}
-.choices select:focus {
-  outline: none;
-  background: var(--focus);
-}
-.choices select {
-  border: 0;
-  background: var(--control);
-  padding: 10px 14px;
-  border-radius: 9px;
-  appearance: auto;
-  font-weight: 650;
-  min-height: 40px;
-  max-width: 100%;
-}
-.legends {
-  gap: 12px 26px;
-}
-.legends b {
-  font-size: 15px;
-}
-.legends small {
-  display: block;
-  margin-top: 3px;
-}
-.telemetry small,
-.telemetry p,
-.no-points,
-.fresh {
-  color: var(--dim);
-  font-size: 11px;
-}
-.fresh {
-  margin-left: auto;
-  padding: 6px 11px;
-  background: var(--soft);
-  font-weight: 700;
-  border-radius: 20px;
-}
-.fresh.good {
-  color: var(--pos);
-}
-.sample-plot {
-  position: relative;
-  margin: 8px 15px 0 62px;
-  height: 180px;
-  touch-action: pan-y;
-  cursor: crosshair;
-}
-.sample-plot:focus {
-  outline: none;
-  background: var(--soft);
-  border-radius: 8px;
-}
-.sample-plot svg {
-  width: 100%;
-  height: 100%;
-  position: relative;
-  overflow: visible;
-  display: block;
-}
-.sample-grid {
-  position: absolute;
-  width: 100%;
-  height: 1px;
-  background: var(--track);
-}
-.sample-grid small {
-  position: absolute;
-  right: calc(100% + 10px);
-  transform: translateY(-50%);
-}
-.pin {
-  position: absolute;
-  width: 9px;
-  height: 9px;
-  transform: translate(-50%, -50%);
-  box-shadow: 0 0 0 3px var(--paper);
-  border-radius: 50%;
-}
-.time-axis {
-  margin-left: 48px;
-  justify-content: space-between;
-}
-.no-points {
-  background: var(--soft);
-  display: grid;
-  justify-items: center;
-  gap: 6px;
-  padding: 22px 8px;
-  text-align: center;
-  border-radius: 10px;
+.placeholder span {
   font-size: 12px;
+  font-weight: 600;
 }
-.no-points b {
-  color: var(--ink);
-  font-size: 14px;
+.placeholder svg,
+h2 svg {
+  color: var(--blue);
 }
-@media (max-width: 620px) {
-  .telemetry {
-    padding: 14px;
-    gap: 12px;
+summary {
+  font-size: 13px;
+  font-weight: 720;
+  cursor: pointer;
+  padding: 7px 0;
+}
+@media (max-width: 1180px) {
+  .charts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .tele-top h2,
-  .choices select {
-    width: 100%;
+}
+@media (max-width: 700px) {
+  .charts,
+  .charts.pair {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px;
   }
-  .switcher button {
-    font-size: 11px;
-    padding: 6px;
+  .scope,
+  .placeholder {
+    padding: 12px;
   }
-  .tele-top {
-    justify-content: space-between;
-    gap: 6px;
+  .section-head .v-input {
+    max-width: 100%;
   }
-  .time-axis small:nth-child(even) {
+  .server-icon {
     display: none;
   }
-  .sample-plot {
-    height: 141px;
+  .timegroup {
+    justify-content: space-between;
+    width: 100%;
   }
-  .fresh {
-    margin-left: 0;
+  .timegroup small {
+    font-size: 10px;
+  }
+  .switcher button {
+    padding: 6px 8px;
+  }
+  .caption {
+    text-align: left;
+  }
+}
+@media (max-width: 345px) {
+  .charts,
+  .charts.pair {
+    grid-template-columns: 1fr;
   }
 }
 </style>
