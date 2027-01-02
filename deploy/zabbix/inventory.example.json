@@ -1,0 +1,38 @@
+[
+  {
+    "name": "North Compute 01", "kind": "Server", "site": "North POP",
+    "hostid": "1001", "availability": "1100",
+    "uptime": "1101", "rx": "1102", "tx": "1103",
+    "cpu": "1104", "ram": "1105", "disk": "1106"
+  },
+  {
+    "name": "North Billing", "kind": "VM", "site": "North POP", "parent": "North Compute 01",
+    "hostid": "1002", "uptime": "1201", "rx": "1202", "tx": "1203",
+    "cpu": "1204", "ram": "1205", "disk": "1206"
+  },
+  {
+    "name": "North OLT 01", "kind": "OLT", "site": "North POP",
+    "vendor": "Example vendor A", "model": "EX-1",
+    "hostid": "1003", "availability": "1300", "uptime": "1301", "rx": "1302", "tx": "1303",
+    "ports": [
+      {
+        "name": "PON 1/1", "capacity": 64, "status": "1310",
+        "onus": [
+          {"serial":"EXAMPLE0001","customer":"ARY-000001","status":"1311","optical":"1312"},
+          {"serial":"EXAMPLE0002","status":"1313"}
+        ]
+      }
+    ]
+  },
+  {
+    "name": "South OLT 01", "kind": "OLT", "site": "South POP",
+    "vendor": "Example vendor B", "model": "EX-2",
+    "hostid": "1004", "uptime": "1401", "rx": "1402", "tx": "1403",
+    "ports": [
+      {
+        "name": "PON 1/1", "capacity": 32, "status": "1410",
+        "onus": [{"serial":"EXAMPLE0003","status":"1411","optical":"1412"}]
+      }
+    ]
+  }
+]

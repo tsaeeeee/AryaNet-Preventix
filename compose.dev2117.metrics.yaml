@@ -1,0 +1,48 @@
+# Aggregate host counters only. No Docker socket, credentials or host network.
+services:
+  preventix:
+    environment:
+      DEV_VM_METRICS: "1"
+    volumes:
+      - type: bind
+        source: /proc/stat
+        target: /run/metrics/stat
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /proc/loadavg
+        target: /run/metrics/loadavg
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /proc/meminfo
+        target: /run/metrics/meminfo
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /proc/uptime
+        target: /run/metrics/uptime
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${DEV_IF_STATS:?Missing interface}/rx_bytes
+        target: /run/metrics/rx
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${DEV_IF_STATS:?Missing interface}/tx_bytes
+        target: /run/metrics/tx
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${DEV_PULSE:?Missing lab pulse}
+        target: /run/metrics/pulse
+        read_only: true
+        bind:
+          create_host_path: false

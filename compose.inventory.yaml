@@ -1,0 +1,12 @@
+# Optional UAT overlay. Keep the inventory outside the checkout.
+services:
+  preventix:
+    environment:
+      ZABBIX_INVENTORY_FILE: /run/preventix/inventory.json
+    volumes:
+      - type: bind
+        source: ${ZABBIX_INVENTORY_FILE:?Set the absolute inventory path}
+        target: /run/preventix/inventory.json
+        read_only: true
+        bind:
+          create_host_path: false
